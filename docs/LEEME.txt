@@ -1,0 +1,22 @@
+VideraCatch — descargá videos de YouTube y recortalos con un editor visual.
+
+Descargar
+  1. Abrí VideraCatch.exe y pegá el link (o tocá "Pegar").
+  2. Elegí calidad y formato, y tocá "Descargar".
+
+Recortar
+  1. Activá "Recortar video": se prepara una vista previa liviana del video.
+  2. En la línea de tiempo, arrastrá las manijas amarillas para marcar inicio y fin.
+     Hacé clic en cualquier punto para mover el cabezal y ver ese fotograma.
+  3. ▶ (o la barra espaciadora) reproduce la selección con sonido.
+     Teclas I y O: marcar inicio / fin en la posición del cabezal.
+  4. Tocá "Descargar recorte".
+
+Importante
+  - Dejá todos estos archivos juntos en la misma carpeta:
+      VideraCatch.exe, yt-dlp.exe, ffmpeg.exe, ffprobe.exe, deno.exe
+  - No lo pongas en "Archivos de programa": el botón "Actualizar yt-dlp"
+    necesita poder escribir en esta carpeta.
+  - Si un video deja de descargar, tocá "Actualizar yt-dlp".
+  - La primera vez Windows puede mostrar "Windows protegió su PC":
+    tocá "Más información" > "Ejecutar de todas formas".

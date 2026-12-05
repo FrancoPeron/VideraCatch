@@ -1,0 +1,17 @@
+# Compilación
+build/
+dist/
+VideraCatch_portable/
+*.zip
+
+# Herramientas externas (se descargan con build.ps1 -DescargarHerramientas)
+*.exe
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Versiones viejas locales
+backup/
