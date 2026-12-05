@@ -143,7 +143,7 @@ En `%APPDATA%\VideraCatch\config.json`. La copia de vista previa del editor se g
 Requisitos: Windows 10/11, [Python 3.10 o superior](https://www.python.org/downloads/) con el lanzador `py`.
 
 ```powershell
-git clone https://github.com/<tu-usuario>/VideraCatch.git
+git clone https://github.com/FrancoPeron/VideraCatch.git
 cd VideraCatch
 .\build.ps1 -DescargarHerramientas -Instalador
 ```
