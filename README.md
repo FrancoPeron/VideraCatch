@@ -33,7 +33,19 @@
 
 ## Descargar
 
-1. Entrá a **[Releases](../../releases/latest)** y bajá `VideraCatch_portable.zip`.
+Entrá a **[Releases](../../releases/latest)** y elegí una de las dos opciones:
+
+### Opción 1: instalador (recomendado)
+
+1. Bajá `VideraCatch-Setup.exe` y abrilo.
+2. Tocá **Instalar**. Se instala solo para tu usuario, sin pedir permisos de administrador, en `%LOCALAPPDATA%\Programs\VideraCatch`.
+3. Abrilo desde el menú Inicio o desde el acceso directo del escritorio.
+
+Para desinstalarlo: **Configuración → Aplicaciones → Aplicaciones instaladas → VideraCatch → Desinstalar**. Tus preferencias quedan guardadas en `%APPDATA%\VideraCatch` por si lo volvés a instalar. Para actualizar a una versión nueva, abrí el instalador nuevo y se instala encima.
+
+### Opción 2: portable (sin instalar)
+
+1. Bajá `VideraCatch_portable.zip`.
 2. Descomprimilo donde quieras (por ejemplo en `Documentos` o en un pendrive).
 3. Abrí `VideraCatch.exe`.
 
@@ -133,7 +145,7 @@ Requisitos: Windows 10/11, [Python 3.10 o superior](https://www.python.org/downl
 ```powershell
 git clone https://github.com/<tu-usuario>/VideraCatch.git
 cd VideraCatch
-.\build.ps1 -DescargarHerramientas -Zip
+.\build.ps1 -DescargarHerramientas -Instalador
 ```
 
 El script:
@@ -142,7 +154,8 @@ El script:
 2. con `-DescargarHerramientas`, baja `yt-dlp.exe`, `ffmpeg.exe`/`ffprobe.exe` y `deno.exe` desde sus sitios oficiales;
 3. compila `VideraCatch.exe` con PyInstaller;
 4. arma la carpeta `VideraCatch_portable\` lista para usar;
-5. con `-Zip`, crea `VideraCatch_portable.zip` para publicar.
+5. con `-Zip`, crea `VideraCatch_portable.zip` para publicar;
+6. con `-Instalador`, crea además `VideraCatch-Setup.exe`, el instalador con el programa adentro.
 
 Para correrlo sin compilar (con las herramientas en la carpeta del proyecto o en el `PATH`):
 
@@ -183,6 +196,7 @@ videracatch/
   config.py           Rutas, herramientas y preferencias
   theme.py            Colores
 tests/                Pruebas unitarias
+installer/            Instalador (instalador.py + Instalador.spec)
 VideraCatch.spec      Configuración de PyInstaller
 build.ps1             Compila y arma la carpeta portable
 requirements.txt      Dependencias de Python

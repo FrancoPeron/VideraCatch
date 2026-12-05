@@ -9,14 +9,18 @@
   3. Compila VideraCatch.exe con PyInstaller.
   4. Arma VideraCatch_portable\ con el .exe y las herramientas.
   5. Opcional (-Zip): crea VideraCatch_portable.zip para publicar.
+  6. Opcional (-Instalador): crea VideraCatch-Setup.exe (instalador con el
+     zip adentro; implica -Zip).
 
 .EXAMPLE
   .\build.ps1 -DescargarHerramientas -Zip
 #>
 param(
     [switch]$DescargarHerramientas,
-    [switch]$Zip
+    [switch]$Zip,
+    [switch]$Instalador
 )
+if ($Instalador) { $Zip = $true }
 
 # "Continue": pip y PyInstaller escriben avisos en stderr y eso no debe cortar el script.
 # Los errores reales se detectan con $LASTEXITCODE y con -ErrorAction Stop en cada cmdlet.
@@ -82,6 +86,23 @@ if ($Zip) {
     if (Test-Path $archivoZip) { Remove-Item $archivoZip -Force }
     Compress-Archive -Path $destino -DestinationPath $archivoZip -CompressionLevel Optimal
     Write-Host "Zip: $archivoZip ($([math]::Round((Get-Item $archivoZip).Length / 1MB)) MB)"
+}
+
+if ($Instalador) {
+    Paso "Compilando el instalador"
+    py -m PyInstaller installer\Instalador.spec --noconfirm --log-level WARN `
+        --distpath build\instalador_dist --workpath build\instalador_work
+    if ($LASTEXITCODE -ne 0) { throw "Falló la compilación del instalador." }
+    # El instalador lee el zip pegado al final de su propio .exe
+    $setup = Join-Path $raiz "VideraCatch-Setup.exe"
+    $salida = [IO.File]::Create($setup)
+    try {
+        foreach ($parte in @("$raiz\build\instalador_dist\instalador_base.exe", $archivoZip)) {
+            $entrada = [IO.File]::OpenRead($parte)
+            try { $entrada.CopyTo($salida) } finally { $entrada.Dispose() }
+        }
+    } finally { $salida.Dispose() }
+    Write-Host "Instalador: $setup ($([math]::Round((Get-Item $setup).Length / 1MB)) MB)"
 }
 
 Write-Host "`nListo: $destino" -ForegroundColor Green
