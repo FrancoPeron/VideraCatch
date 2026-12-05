@@ -78,10 +78,10 @@ if ($faltan.Count -gt 0) {
 
 if ($Zip) {
     Paso "Creando VideraCatch_portable.zip"
-    $zip = Join-Path $raiz "VideraCatch_portable.zip"
-    if (Test-Path $zip) { Remove-Item $zip -Force }
-    Compress-Archive -Path $destino -DestinationPath $zip -CompressionLevel Optimal
-    Write-Host "Zip: $zip ($([math]::Round((Get-Item $zip).Length / 1MB)) MB)"
+    $archivoZip = Join-Path $raiz "VideraCatch_portable.zip"
+    if (Test-Path $archivoZip) { Remove-Item $archivoZip -Force }
+    Compress-Archive -Path $destino -DestinationPath $archivoZip -CompressionLevel Optimal
+    Write-Host "Zip: $archivoZip ($([math]::Round((Get-Item $archivoZip).Length / 1MB)) MB)"
 }
 
 Write-Host "`nListo: $destino" -ForegroundColor Green

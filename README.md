@@ -148,7 +148,13 @@ Para correrlo sin compilar (con las herramientas en la carpeta del proyecto o en
 
 ```powershell
 py -m pip install -r requirements.txt
-py videracatch.py
+py main.py
+```
+
+Pruebas unitarias:
+
+```powershell
+py -m unittest discover tests
 ```
 
 Para regenerar el logo a partir de `assets/logo.svg`:
@@ -160,14 +166,23 @@ py assets/make_logo.py
 ## Cómo funciona
 
 - **Interfaz**: Python + [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter).
-- **Información y descargas**: [yt-dlp](https://github.com/yt-dlp/yt-dlp). El recorte usa `--download-sections`, así que solo se baja el fragmento pedido; **Corte exacto** agrega `--force-keyframes-at-cuts`.
+- **Información y descargas**: [yt-dlp](https://github.com/yt-dlp/yt-dlp). La información del video se lee una sola vez (`-J`) y se reutiliza para la vista previa y la descarga (`--load-info-json`), que así arrancan varios segundos antes. El recorte usa `--download-sections`, así que solo se baja el fragmento pedido; **Corte exacto** agrega `--force-keyframes-at-cuts`.
 - **Editor**: al activar el recorte se baja una copia en 360p a la carpeta temporal. [FFmpeg](https://ffmpeg.org/) extrae las miniaturas de la línea de tiempo y el cuadro del cabezal. La reproducción decodifica fotogramas con FFmpeg (el ritmo lo marca el programa) y el audio del tramo se reproduce con el sonido de Windows, para que arranquen juntos.
 - **YouTube**: yt-dlp necesita un motor de JavaScript para resolver los desafíos de YouTube; se usa [Deno](https://deno.com/) incluido en la carpeta (o Node.js, si está instalado).
 
 ### Estructura
 
 ```
-videracatch.py        Programa completo (interfaz, editor y descargas)
+main.py               Punto de entrada
+videracatch/
+  app.py              Ventana principal: info, editor y descargas
+  widgets.py          Pantalla del reproductor y línea de tiempo
+  player.py           Reproducción de la vista previa (video + audio)
+  ytdlp.py            Armado de comandos de yt-dlp y lectura de su salida
+  utils.py            Tiempos, nombres de archivo, ffmpeg
+  config.py           Rutas, herramientas y preferencias
+  theme.py            Colores
+tests/                Pruebas unitarias
 VideraCatch.spec      Configuración de PyInstaller
 build.ps1             Compila y arma la carpeta portable
 requirements.txt      Dependencias de Python
