@@ -19,7 +19,7 @@ from . import ytdlp
 from .config import (APP, ICONO, NO_WINDOW, TEMP_DIR, WORDMARK_PNG, YTDLP, cargar_config,
                      carpeta_descargas, guardar_config, limpiar_temporales_viejos)
 from .player import Reproduccion
-from .theme import (ACCENT, ACCENT_HOVER, BG, BORDER, ERR, FAINT, MUTED, OK, SEL, SURFACE,
+from .theme import (ACCENT, ACCENT_HOVER, BG, BORDER, ERR, FAINT, MUTED, OK, SURFACE,
                     SURFACE_2, TEXT)
 from .utils import (bajar_imagen, env_utf8, escapar_plantilla, fmt_preciso, fmt_tiempo, frame_en,
                     matar_arbol, nombre_seguro, parse_tiempo, ruta_libre)
@@ -146,11 +146,6 @@ class VideraCatch(ctk.CTk):
                              fg_color="transparent", hover_color=SURFACE,
                              text_color=color, width=0, height=26)
 
-    def _switch(self, parent, texto, comando=None):
-        return ctk.CTkSwitch(parent, text=texto, command=comando, font=self.f_body,
-                             text_color=TEXT, progress_color=SEL, button_color=TEXT,
-                             button_hover_color=ACCENT_HOVER, fg_color=BORDER)
-
     # ── Construcción de la interfaz ───────────────────────────────────────
 
     def _construir(self):
@@ -174,7 +169,8 @@ class VideraCatch(ctk.CTk):
 
         self._construir_visor(izq)
         self._construir_panel(der)
-        self._cambiar_recorte()
+        self.editor.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+        self._actualizar_seleccion()
 
     def _construir_header(self):
         head = ctk.CTkFrame(self, fg_color="transparent")
@@ -299,17 +295,15 @@ class VideraCatch(ctk.CTk):
 
         ctk.CTkFrame(p, height=1, fg_color=BORDER).grid(row=7, column=0, sticky="ew", pady=14, **pad)
 
-        # Recorte (opcional)
-        self.sw_recortar = self._switch(p, "Recortar video", self._cambiar_recorte)
-        self.sw_recortar.grid(row=8, column=0, sticky="w", **pad)
-        if self.cfg.get("recortar", False):
-            self.sw_recortar.select()
-        self.sw_preciso = ctk.CTkCheckBox(p, text="Corte exacto (más lento)", font=self.f_small,
-                                          text_color=MUTED, fg_color=SEL, hover_color=SEL,
-                                          border_color=BORDER, checkmark_color="#000000",
-                                          checkbox_width=18, checkbox_height=18, corner_radius=5)
-        if self.cfg.get("preciso", True):
-            self.sw_preciso.select()
+        # Qué se va a descargar: el video completo o el tramo marcado en la línea de tiempo
+        sel = ctk.CTkFrame(p, fg_color="transparent")
+        sel.grid(row=8, column=0, sticky="ew", **pad)
+        sel.grid_columnconfigure(0, weight=1)
+        self._label(sel, "Se descarga").grid(row=0, column=0, sticky="w")
+        self.b_todo = self._link(sel, "Usar video completo", self._seleccionar_todo)
+        self.l_seleccion = ctk.CTkLabel(sel, text="—", font=self.f_body, text_color=TEXT,
+                                        anchor="w", justify="left")
+        self.l_seleccion.grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 0))
 
         p.grid_rowconfigure(10, weight=1)
 
@@ -335,19 +329,34 @@ class VideraCatch(ctk.CTk):
 
     # ── Interacciones generales ───────────────────────────────────────────
 
-    def _cambiar_recorte(self):
-        if self.sw_recortar.get():
-            self.editor.grid(row=1, column=0, sticky="ew", pady=(12, 0))
-            self.sw_preciso.grid(row=9, column=0, sticky="w", padx=(66, 20), pady=(6, 0))
-            if not self.descargando:
-                self.b_descargar.configure(text="Descargar recorte")
-            self._preparar_editor()
+    def _es_completo(self):
+        """True si la selección abarca todo el video (o todavía no hay video)."""
+        L = self.linea
+        return not self.duracion or (L.ini <= 0.05 and L.fin >= self.duracion - 0.05)
+
+    def _texto_boton(self):
+        return "Descargar" if self._es_completo() else "Descargar recorte"
+
+    def _actualizar_seleccion(self):
+        """Refleja la selección de la línea de tiempo en el panel y en el botón."""
+        if not self.duracion:
+            self.l_seleccion.configure(text="—")
+            self.b_todo.grid_forget()
+        elif self._es_completo():
+            self.l_seleccion.configure(text=f"Video completo  ·  {fmt_tiempo(self.duracion)}")
+            self.b_todo.grid_forget()
         else:
-            self._parar()
-            self.editor.grid_forget()
-            self.sw_preciso.grid_forget()
-            if not self.descargando:
-                self.b_descargar.configure(text="Descargar")
+            L = self.linea
+            self.l_seleccion.configure(
+                text=f"Recorte  {fmt_preciso(L.ini)} → {fmt_preciso(L.fin)}  ·  {L.fin - L.ini:.1f} s")
+            self.b_todo.grid(row=0, column=1, sticky="e")
+        if not self.descargando:
+            self.b_descargar.configure(text=self._texto_boton())
+
+    def _seleccionar_todo(self):
+        if self.duracion:
+            self.linea.set_rango(0.0, self.duracion)
+            self._linea_a_entradas()
 
     def _cambiar_calidad(self, calidad):
         formatos = ytdlp.formatos_para(calidad)
@@ -425,17 +434,15 @@ class VideraCatch(ctk.CTk):
             "carpeta": self.carpeta,
             "calidad": self.m_calidad.get(),
             "formato": self.m_formato.get(),
-            "recortar": bool(self.sw_recortar.get()),
-            "preciso": bool(self.sw_preciso.get()),
         })
 
     def _tecla(self, e, accion):
-        if isinstance(e.widget, (tk.Entry, tk.Text)) or not self.sw_recortar.get():
+        if isinstance(e.widget, (tk.Entry, tk.Text)):
             return
         accion()
 
     def _tecla_play(self, e):
-        if isinstance(e.widget, (tk.Entry, tk.Text)) or not self.sw_recortar.get():
+        if isinstance(e.widget, (tk.Entry, tk.Text)):
             return
         self._play_pausa()
         return "break"
@@ -458,6 +465,9 @@ class VideraCatch(ctk.CTk):
         self.video_id = None
         self.preview_path = None
         self.linea.limpiar()
+        for e in (self.e_inicio, self.e_fin):       # no arrastrar tiempos del video anterior
+            e.delete(0, "end")
+        self._actualizar_seleccion()
         self.pantalla.mostrar(None)
         self.pantalla.mensaje(mensaje)
         error = color == ERR
@@ -561,8 +571,7 @@ class VideraCatch(ctk.CTk):
             self.linea.configurar(self.duracion)
             self._linea_a_entradas()
         self._estado("Listo para descargar")
-        if self.sw_recortar.get():
-            self._preparar_editor()
+        self._preparar_editor()
 
     def _mostrar_thumb(self, url, img):
         if url == self._info_url and self.preview_path is None and self.repro is None:
@@ -703,6 +712,7 @@ class VideraCatch(ctk.CTk):
         for e, v in ((self.e_inicio, self.linea.ini), (self.e_fin, self.linea.fin)):
             e.delete(0, "end")
             e.insert(0, fmt_preciso(v))
+        self._actualizar_seleccion()
 
     def _entradas_a_linea(self):
         if not self.duracion:
@@ -822,7 +832,6 @@ class VideraCatch(ctk.CTk):
     def _descargar(self):
         url = self.e_url.get().strip()
         nombre = nombre_seguro(self.e_nombre.get())
-        recortar = bool(self.sw_recortar.get())
         calidad = self.m_calidad.get()
         formato = self.m_formato.get()
 
@@ -835,20 +844,21 @@ class VideraCatch(ctk.CTk):
         except OSError:
             return self._estado("No se puede usar la carpeta de destino.", ERR)
 
+        # Si la selección abarca todo el video se descarga completo; si no, sólo ese tramo
         seccion = None
-        if recortar:
-            if self.duracion:
-                self._entradas_a_linea()
-                inicio, fin = self.linea.ini, self.linea.fin
-            else:
-                inicio = parse_tiempo(self.e_inicio.get() or "0")
-                fin = parse_tiempo(self.e_fin.get())
+        if self.duracion:
+            self._entradas_a_linea()
+            if not self._es_completo():
+                seccion = (self.linea.ini, self.linea.fin)
+        elif self.e_inicio.get().strip() or self.e_fin.get().strip():
+            # Sin la información del video: tiempos escritos a mano
+            inicio = parse_tiempo(self.e_inicio.get() or "0")
+            fin = parse_tiempo(self.e_fin.get())
             if inicio is None or fin is None:
                 return self._estado("Indicá «Desde» y «Hasta» (ej: 1:30).", ERR)
             if fin <= inicio:
                 return self._estado("«Hasta» tiene que ser mayor que «Desde».", ERR)
-            if not (self.duracion and inicio <= 0.05 and fin >= self.duracion - 0.05):
-                seccion = (inicio, fin)     # si eligió todo, descarga normal (más rápida)
+            seccion = (inicio, fin)
 
         self._parar()
         self._guardar()
@@ -861,7 +871,6 @@ class VideraCatch(ctk.CTk):
             "calidad": calidad,
             "formato": formato,
             "seccion": seccion,
-            "preciso": bool(self.sw_preciso.get()),
         }
         self.descargando = True
         self.cancelado = False
@@ -882,7 +891,7 @@ class VideraCatch(ctk.CTk):
         t = self._trabajo
         cmd = ytdlp.cmd_descarga(self._origen(t["url"], self.intentos > 0), t["plantilla"],
                                  t["calidad"], t["formato"], self.forzar_ipv4,
-                                 t["seccion"], t["preciso"])
+                                 t["seccion"])
         segmento = (t["seccion"][1] - t["seccion"][0]) if t["seccion"] else None
         self.ultimo_archivo = None
         self.ultimo_error = ""
@@ -964,7 +973,7 @@ class VideraCatch(ctk.CTk):
         self.descargando = False
         self.progreso.stop()
         self.progreso.configure(mode="determinate")
-        self.b_descargar.configure(text="Descargar recorte" if self.sw_recortar.get() else "Descargar",
+        self.b_descargar.configure(text=self._texto_boton(),
                                    fg_color=ACCENT, hover_color=ACCENT_HOVER,
                                    text_color="#0e0e10", border_width=0)
         if self.cancelado:

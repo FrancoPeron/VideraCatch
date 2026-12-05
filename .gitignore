@@ -15,3 +15,6 @@ venv/
 
 # Versiones viejas locales
 backup/
+
+# Archivos de cada versión para subir a Releases
+release/

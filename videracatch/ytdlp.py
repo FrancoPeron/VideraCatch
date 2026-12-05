@@ -59,7 +59,7 @@ def cmd_preview(origen, destino, ipv4=False):
             + _ffmpeg() + origen)
 
 
-def cmd_descarga(origen, plantilla, calidad, formato, ipv4=False, seccion=None, preciso=False):
+def cmd_descarga(origen, plantilla, calidad, formato, ipv4=False, seccion=None):
     cmd = _base(ipv4) + ["--newline", "--no-mtime", "--no-quiet",
                          "-f", CALIDADES[calidad], "-o", plantilla,
                          "--progress-template", PROG_TEMPLATE,
@@ -75,9 +75,8 @@ def cmd_descarga(origen, plantilla, calidad, formato, ipv4=False, seccion=None, 
             cmd += ["-S", "res,ext:webm:webm"]
     if seccion:
         ini, fin = seccion
-        cmd += ["--download-sections", f"*{ini:.2f}-{fin:.2f}"]
-        if preciso:
-            cmd.append("--force-keyframes-at-cuts")
+        # Corte siempre exacto: re-codifica en los bordes para empezar y terminar justo ahí
+        cmd += ["--download-sections", f"*{ini:.2f}-{fin:.2f}", "--force-keyframes-at-cuts"]
     return cmd + origen
 
 

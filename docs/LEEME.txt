@@ -5,7 +5,8 @@ Descargar
   2. Elegí calidad y formato, y tocá "Descargar".
 
 Recortar
-  1. Activá "Recortar video": se prepara una vista previa liviana del video.
+  1. Al pegar el link se prepara solo el editor con una vista previa liviana.
+     Si no tocás nada, se descarga el video completo.
   2. En la línea de tiempo, arrastrá las manijas amarillas para marcar inicio y fin.
      Hacé clic en cualquier punto para mover el cabezal y ver ese fotograma.
   3. ▶ (o la barra espaciadora) reproduce la selección con sonido.

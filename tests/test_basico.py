@@ -56,7 +56,7 @@ class Nombres(unittest.TestCase):
 class Comandos(unittest.TestCase):
     def test_descarga_recorte(self):
         cmd = ytdlp.cmd_descarga(ytdlp.fuente("U"), "out.%(ext)s", "720p", "mp4",
-                                 ipv4=True, seccion=(1.5, 10), preciso=True)
+                                 ipv4=True, seccion=(1.5, 10))
         self.assertEqual(cmd[-1], "U")
         self.assertIn("--force-ipv4", cmd)
         self.assertIn("*1.50-10.00", cmd)

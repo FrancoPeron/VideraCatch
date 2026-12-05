@@ -18,7 +18,7 @@
 - **Descarga en un clic**: pegás el link, elegís calidad y formato y listo.
 - **Editor de recorte visual**: vista previa del video, línea de tiempo con miniaturas y manijas que se arrastran para marcar inicio y fin, como en un editor de video.
 - **Reproducción de la selección con sonido** antes de descargar.
-- **Corte exacto** opcional (al cuadro) o corte rápido.
+- **Corte exacto** siempre: el recorte empieza y termina justo donde marcaste.
 - **Calidades**: mejor disponible, 1080p, 720p, 480p o **solo audio** (mp3, m4a, wav).
 - **Formatos de video**: mp4, mkv, webm.
 - **Vista previa del video** apenas pegás el link: miniatura, título, canal y duración.
@@ -80,15 +80,15 @@ Mientras descarga, el botón pasa a **Cancelar**.
 ### Recortar un fragmento
 
 1. Pegá el link como siempre.
-2. Activá **Recortar video**. El programa baja una copia liviana (360p) solo para editar; en un video de pocos minutos tarda unos segundos.
+2. El editor de abajo se prepara solo: el programa baja una copia liviana (360p) para editar; en un video de pocos minutos tarda unos segundos. Mientras no muevas las manijas, la selección abarca todo el video y se descarga completo.
 3. Usá la línea de tiempo:
    - **Arrastrá las manijas amarillas** para marcar dónde empieza y dónde termina el recorte. Mientras arrastrás, la pantalla muestra ese cuadro exacto. Arriba de la selección ves cuántos segundos dura.
    - **Hacé clic (o arrastrá) en cualquier punto** para mover el cabezal blanco y ver ese momento del video.
    - **▶** reproduce la selección con sonido.
    - **Marcar inicio / Marcar fin** ponen la manija donde está el cabezal.
    - Si preferís, escribí los tiempos en **Desde** y **Hasta** (`1:30`, `1:30.5` o `1:02:03`) y apretá `Enter`.
-4. Opcional: **Corte exacto**. Sin esta opción el corte se hace en el cuadro clave más cercano, que es casi instantáneo pero puede correrse un segundo o dos. Con la opción activada el corte cae justo donde marcaste, a cambio de recodificar los bordes y tardar un poco más.
-5. Tocá **Descargar recorte**. Se descarga **solo ese fragmento**, en la calidad elegida (no el video entero).
+4. En el panel, **Se descarga** muestra el tramo elegido y su duración. El botón pasa a **Descargar recorte**. Para volver al video entero, tocá **Usar video completo**.
+5. Tocá **Descargar recorte**. Se descarga **solo ese fragmento**, en la calidad elegida (no el video entero), y el corte cae justo donde marcaste (se recodifican solo los bordes).
 
 #### Atajos del editor
 
@@ -131,9 +131,6 @@ Podés recortar igual escribiendo los tiempos en **Desde** y **Hasta**. Si pasa 
 
 **La reproducción del editor no tiene sonido**
 El sonido de la vista previa usa el reproductor de Windows; revisá el volumen y el dispositivo de salida. El archivo descargado no se ve afectado.
-
-**El recorte empieza un poco antes de lo que marqué**
-Activá **Corte exacto**.
 
 **¿Dónde quedan las preferencias?**
 En `%APPDATA%\VideraCatch\config.json`. La copia de vista previa del editor se guarda en la carpeta temporal de Windows y se borra al cerrar el programa.
@@ -179,8 +176,8 @@ py assets/make_logo.py
 ## Cómo funciona
 
 - **Interfaz**: Python + [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter).
-- **Información y descargas**: [yt-dlp](https://github.com/yt-dlp/yt-dlp). La información del video se lee una sola vez (`-J`) y se reutiliza para la vista previa y la descarga (`--load-info-json`), que así arrancan varios segundos antes. El recorte usa `--download-sections`, así que solo se baja el fragmento pedido; **Corte exacto** agrega `--force-keyframes-at-cuts`.
-- **Editor**: al activar el recorte se baja una copia en 360p a la carpeta temporal. [FFmpeg](https://ffmpeg.org/) extrae las miniaturas de la línea de tiempo y el cuadro del cabezal. La reproducción decodifica fotogramas con FFmpeg (el ritmo lo marca el programa) y el audio del tramo se reproduce con el sonido de Windows, para que arranquen juntos.
+- **Información y descargas**: [yt-dlp](https://github.com/yt-dlp/yt-dlp). La información del video se lee una sola vez (`-J`) y se reutiliza para la vista previa y la descarga (`--load-info-json`), que así arrancan varios segundos antes. El recorte usa `--download-sections`, así que solo se baja el fragmento pedido; siempre se agrega `--force-keyframes-at-cuts` para que el corte sea exacto.
+- **Editor**: al leer un video se baja una copia en 360p a la carpeta temporal. [FFmpeg](https://ffmpeg.org/) extrae las miniaturas de la línea de tiempo y el cuadro del cabezal. La reproducción decodifica fotogramas con FFmpeg (el ritmo lo marca el programa) y el audio del tramo se reproduce con el sonido de Windows, para que arranquen juntos.
 - **YouTube**: yt-dlp necesita un motor de JavaScript para resolver los desafíos de YouTube; se usa [Deno](https://deno.com/) incluido en la carpeta (o Node.js, si está instalado).
 
 ### Estructura
