@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import webbrowser
 import hashlib
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +20,7 @@ from tkinter import filedialog
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk
 
-from . import cuenta
+from . import __version__, actualizar, cuenta
 from . import theme as tema
 from . import ytdlp
 from .config import (APP, CONFIG_DIR, carpeta_musica, FFMPEG, ICONO, NO_WINDOW, TEMP_DIR, WORDMARK_PNG, YTDLP, cargar_config,
@@ -281,6 +282,13 @@ class VideraCatch(ctk.CTk):
                                     compound="left", anchor="center")
         self.b_cuenta.grid(row=0, column=5, sticky="e", padx=(8, 0))
         Tooltip(self.b_cuenta, self._ayuda_cuenta)
+        self.b_nueva = ctk.CTkButton(head, text="", command=self._alternar_panel_update, height=40, width=0,
+                                     corner_radius=10, font=self.f_btn_tab, compound="left")
+        Tooltip(self.b_nueva, "Hay una versión nueva de VideraCatch. Tocá para ver qué trae y actualizar.")
+        self._update = None                   # (tag, notas) del release más nuevo
+        self._panel_up = None
+        self._bajando_update = False
+        self.after(3000, lambda: _hilo(self._hilo_buscar_update))
         self._login_cancelar = None
         self._foto_cuenta = None
         self._pintar_cuenta()
@@ -541,6 +549,8 @@ class VideraCatch(ctk.CTk):
         self.lista_audio.aplicar_acento()
         self._pintar_buscar()
         self._pintar_play_grande()
+        if self._update and not getattr(self, "_bajando_update", False):
+            self._pintar_nueva()
         self.sw_audio.configure(progress_color=tema.SEL)
         if not self.descargando:
             self.b_descargar.configure(fg_color=tema.SEL, hover_color=tema.SEL_HOVER)
@@ -1202,6 +1212,172 @@ class VideraCatch(ctk.CTk):
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
+
+    # ── Actualización de la app ───────────────────────────────────────────
+
+    def _hilo_buscar_update(self):
+        try:
+            tag = actualizar.ultima_version()
+        except Exception:                               # noqa: BLE001 — sin internet: ya habrá otra vez
+            return
+        if tag and actualizar.es_mas_nueva(tag):
+            self.cola.put(("llamar", self._hay_update, (tag, actualizar.notas(tag))))
+
+    def _hay_update(self, tag, notas):
+        self._update = (tag, notas)
+        self._pintar_nueva()
+        self.b_nueva.grid(row=0, column=6, sticky="e", padx=(8, 0))
+
+    def _pintar_nueva(self, texto=None):
+        txt = tema.TEXTO_SOBRE_ACENTO
+        ico = icono("descargar", 36, txt)
+        self._ico_nueva = ctk.CTkImage(ico, ico, size=(15, 15))
+        version = self._update[0].lstrip("vV") if self._update else ""
+        self.b_nueva.configure(text=texto or f"Actualizar a {version}", image=self._ico_nueva,
+                               fg_color=tema.SEL, hover_color=tema.SEL_HOVER, text_color=txt)
+
+    def _alternar_panel_update(self):
+        if self._panel_up is not None:
+            if not self._bajando_update:
+                self._cerrar_panel_update()
+            return
+        if not self._update:
+            return
+        tag, notas = self._update
+        s = _escala_ui(self)
+        v = tk.Toplevel(self)
+        v.withdraw()
+        v.overrideredirect(True)
+        v.attributes("-topmost", True)
+        v.configure(bg=BORDER)
+        self._panel_up = v
+        self._bajando_update = False
+        c = ctk.CTkFrame(v, fg_color=SURFACE, corner_radius=0)
+        c.pack(padx=1, pady=1, fill="both", expand=True)
+        c.grid_columnconfigure(0, weight=1, minsize=round(380 * s))
+        version = tag.lstrip("vV")
+        ctk.CTkLabel(c, text=f"VideraCatch {version} disponible", font=self.f_btn_tab, text_color=TEXT,
+                     anchor="w").grid(row=0, column=0, sticky="w", padx=16, pady=(14, 0))
+        ctk.CTkLabel(c, text=f"Tenés la {__version__}. Se actualiza sola: no hace falta bajar nada a mano.",
+                     font=self.f_small, text_color=MUTED, anchor="w", justify="left", wraplength=360).grid(
+            row=1, column=0, sticky="w", padx=16, pady=(2, 10))
+        if notas:
+            caja = ctk.CTkTextbox(c, height=min(240, 40 + 18 * notas.count("\n")), width=380,
+                                  fg_color=SURFACE_2, border_width=0, corner_radius=8, text_color=TEXT,
+                                  font=self.f_label, wrap="word")
+            caja.insert("1.0", notas)
+            caja.configure(state="disabled")
+            caja.grid(row=2, column=0, sticky="ew", padx=16)
+        else:
+            self._link(c, "Ver las novedades en GitHub", lambda: webbrowser.open(actualizar.PAGINA),
+                       tema.SEL).grid(row=2, column=0, sticky="w", padx=10)
+        self.up_prog = ctk.CTkProgressBar(c, height=4, corner_radius=2, fg_color=BORDER, progress_color=tema.SEL)
+        self.up_prog.set(0)
+        self.up_estado = ctk.CTkLabel(c, text="", font=self.f_small, text_color=MUTED, anchor="w",
+                                      justify="left", wraplength=360)
+        self.up_estado.grid(row=4, column=0, sticky="w", padx=16)
+        botones = ctk.CTkFrame(c, fg_color="transparent")
+        botones.grid(row=5, column=0, sticky="ew", padx=16, pady=(6, 14))
+        botones.grid_columnconfigure((0, 1), weight=1, uniform="up")
+        texto = "Actualizar ahora" if actualizar.puede_instalar() else "Abrir en GitHub"
+        self.up_si = ctk.CTkButton(botones, text=texto, command=self._actualizar_app, height=36, corner_radius=9,
+                                   font=self.f_btn_tab, fg_color=tema.SEL, hover_color=tema.SEL_HOVER,
+                                   text_color=tema.TEXTO_SOBRE_ACENTO)
+        self.up_si.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self.up_no = self._ghost(botones, "Más tarde", self._cerrar_panel_update, height=36, corner_radius=9,
+                                 font=self.f_btn_tab)
+        self.up_no.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+
+        v.update_idletasks()
+        b = self.b_nueva
+        x = max(self.winfo_rootx() + 8, b.winfo_rootx() + b.winfo_width() - v.winfo_reqwidth())
+        v.geometry(f"+{x}+{b.winfo_rooty() + b.winfo_height() + round(6 * s)}")
+        v.deiconify()
+        v.bind("<Escape>", lambda _e: self._cerrar_panel_update())
+        self._up_mover = self.bind("<Configure>", lambda e: self._reubicar_panel_update()
+                                   if e.widget is self else None, add="+")
+        v.focus_force()
+
+    def _reubicar_panel_update(self):
+        v = self._panel_up
+        if v is None:
+            return
+        if self._bajando_update:                        # mientras baja, el panel sigue al botón
+            b = self.b_nueva
+            s = _escala_ui(self)
+            x = max(self.winfo_rootx() + 8, b.winfo_rootx() + b.winfo_width() - v.winfo_width())
+            v.geometry(f"+{x}+{b.winfo_rooty() + b.winfo_height() + round(6 * s)}")
+        else:
+            self._cerrar_panel_update()
+
+    def _cerrar_panel_update(self):
+        v, self._panel_up = self._panel_up, None
+        if v is not None:
+            try:
+                self.unbind("<Configure>", self._up_mover)
+            except tk.TclError:
+                pass
+            v.destroy()
+
+    def _actualizar_app(self):
+        if not actualizar.puede_instalar():
+            webbrowser.open(actualizar.PAGINA)
+            self._cerrar_panel_update()
+            return
+        if self.descargando:
+            self.up_estado.configure(text="Esperá a que termine la descarga que está en curso.", text_color=ERR)
+            return
+        self._bajando_update = True
+        self.up_si.configure(state="disabled", text="Descargando…")
+        self.up_no.configure(state="disabled")
+        self.up_prog.grid(row=3, column=0, sticky="ew", padx=16, pady=(12, 4))
+        self.up_estado.configure(text="Bajando la versión nueva…", text_color=MUTED)
+        self._pintar_nueva("Descargando…")
+        _hilo(self._hilo_bajar_update, self._update[0])
+
+    def _hilo_bajar_update(self, tag):
+        try:
+            setup = actualizar.descargar(
+                tag, progreso=lambda f: self.cola.put(("llamar", self._progreso_update, (f,))))
+        except Exception as e:                          # noqa: BLE001
+            self.cola.put(("llamar", self._fallo_update, (str(e),)))
+            return
+        self.cola.put(("llamar", self._instalar_update, (setup,)))
+
+    def _progreso_update(self, f):
+        if self._panel_up is not None:
+            self.up_prog.set(f)
+            self.up_estado.configure(text=f"Bajando la versión nueva…  {f * 100:.0f} %")
+        self._pintar_nueva(f"Descargando {f * 100:.0f} %")
+
+    def _fallo_update(self, error):
+        self._bajando_update = False
+        self._pintar_nueva()
+        if self._panel_up is not None:
+            self.up_prog.grid_remove()
+            self.up_si.configure(state="normal", text="Reintentar")
+            self.up_no.configure(state="normal")
+            self.up_estado.configure(text="No se pudo bajar la actualización. Revisá la conexión y probá de nuevo.",
+                                     text_color=ERR)
+
+    def _instalar_update(self, setup):
+        if self.descargando:                            # empezó una descarga mientras bajaba: se instala al cerrar
+            self._setup_pendiente = setup
+            self.up_estado.configure(text="Lista. Se instala cuando cierres VideraCatch.", text_color=OK)
+            self._bajando_update = False
+            self.up_no.configure(state="normal", text="Cerrar")
+            return
+        if self._panel_up is not None:
+            self.up_prog.set(1)
+            self.up_estado.configure(text="Instalando… VideraCatch se va a cerrar y volver a abrir solo.",
+                                     text_color=OK)
+            self.update()
+        try:
+            actualizar.instalar_y_reabrir(setup)
+        except OSError as e:
+            self._fallo_update(str(e))
+            return
+        self.after(600, self._cerrar)
 
     # ── Historial de descargas ────────────────────────────────────────────
 
@@ -3063,6 +3239,13 @@ class VideraCatch(ctk.CTk):
         self.after(60, self._procesar_cola)
 
     def _cerrar(self):
+        setup = getattr(self, "_setup_pendiente", None)
+        if setup:
+            self._setup_pendiente = None
+            try:
+                actualizar.instalar_y_reabrir(setup)
+            except OSError:
+                pass
         self._parar()
         self._parar_escucha()
         if self._audio_proc:

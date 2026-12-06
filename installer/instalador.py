@@ -6,7 +6,9 @@ zipfile lo lee igual aunque tenga el programa adelante. Instala para el usuario
 actual (sin permisos de administrador) en %LOCALAPPDATA%\\Programs\\VideraCatch,
 crea accesos directos y se registra en «Aplicaciones instaladas» para desinstalar.
 
-Modo silencioso (para pruebas o despliegues):  VideraCatch-Setup.exe /S [/D=carpeta]
+Modo silencioso (para pruebas, despliegues y la actualización automática):
+    VideraCatch-Setup.exe /S [/D=carpeta] [/NODESKTOP] [/PORTABLE]
+/PORTABLE copia los archivos sin accesos directos ni registro (actualiza una carpeta portable).
 """
 
 import os
@@ -120,7 +122,7 @@ def _registrar(carpeta, desinstalar, tam_kb):
             winreg.SetValueEx(k, nombre, 0, winreg.REG_DWORD, valor)
 
 
-def instalar(carpeta, escritorio=True, progreso=lambda f: None):
+def instalar(carpeta, escritorio=True, progreso=lambda f: None, portable=False):
     carpeta = os.path.abspath(carpeta)
     try:
         z = zipfile.ZipFile(PAQUETE)
@@ -159,6 +161,9 @@ def instalar(carpeta, escritorio=True, progreso=lambda f: None):
             except OSError as e:
                 raise ErrorInstalacion(f"No se pudo copiar {rel}:\n{e}")
 
+    if portable:
+        progreso(1.0)
+        return exe
     accesos = [os.path.join(MENU_INICIO, f"{APP}.lnk")]
     if escritorio:
         accesos.append(os.path.join(ESCRITORIO, f"{APP}.lnk"))
@@ -341,7 +346,8 @@ def main():
     if any(a.upper() == "/S" for a in args):
         carpeta = next((a[3:] for a in args if a.upper().startswith("/D=")), DESTINO_DEFAULT)
         try:
-            instalar(carpeta, escritorio=not any(a.upper() == "/NODESKTOP" for a in args))
+            instalar(carpeta, escritorio=not any(a.upper() == "/NODESKTOP" for a in args),
+                     portable=any(a.upper() == "/PORTABLE" for a in args))
         except ErrorInstalacion as e:
             sys.stderr.write(str(e) + "\n")
             sys.exit(1)

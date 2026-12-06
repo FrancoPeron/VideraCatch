@@ -28,6 +28,7 @@
 - **Historial de descargas**: lo último que bajaste, a un clic, con su miniatura.
 - **Portadas en alta resolución** para las canciones.
 - **Colores de acento** a elección.
+- **Se actualiza sola**: avisa cuando hay una versión nueva y la instala con un clic.
 - **Actualizar yt-dlp** con un botón cuando YouTube cambia algo.
 - Recuerda la carpeta de destino, la calidad y el formato entre usos.
 
@@ -80,6 +81,10 @@ Dejá todos los archivos de la carpeta juntos:
 6. Al terminar aparece la tarjeta **Descarga completa** con el nombre y el tamaño del archivo: **Abrir** lo reproduce y **Ver en carpeta** lo muestra en el Explorador.
 
 **← Resultados** vuelve a la lista sin perder la búsqueda. Mientras descarga, el botón pasa a **Cancelar** y no se puede volver ni buscar otra cosa hasta que termine.
+
+### Actualizaciones
+
+Al abrirse, VideraCatch se fija si hay una versión nueva en Releases. Si la hay, aparece arriba a la derecha el botón **Actualizar a x.y.z**: muestra las novedades y, con **Actualizar ahora**, baja la versión nueva, se cierra, la instala y se vuelve a abrir sola. Tus preferencias, tu sesión y tu historial se conservan. Funciona igual en la versión instalada y en la portable.
 
 ### Historial de descargas
 
@@ -219,6 +224,7 @@ py assets/make_logo.py
 main.py               Punto de entrada
 videracatch/
   app.py              Ventana principal: búsqueda, editor y descargas
+  actualizar.py       Busca versiones nuevas en Releases y se actualiza
   audio.py            Lista de resultados y pre-escucha
   cuenta.py           Sesión de YouTube (navegadores, cookies, datos de la cuenta)
   iconos.py           Íconos, logos de servicios e ilustraciones (PIL)

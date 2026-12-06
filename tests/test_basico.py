@@ -154,5 +154,22 @@ class Resultados(unittest.TestCase):
         self.assertFalse(ytdlp.tiene_video(sc))
 
 
+
+class Actualizar(unittest.TestCase):
+    def test_versiones(self):
+        from videracatch import actualizar as a
+        self.assertEqual(a.version_tupla("v1.10.2"), (1, 10, 2))
+        self.assertTrue(a.es_mas_nueva("v1.10.0", "1.9.9"))
+        self.assertTrue(a.es_mas_nueva("v1.4.1", "1.4.0"))
+        self.assertFalse(a.es_mas_nueva("v1.4.0", "1.4.0"))
+        self.assertFalse(a.es_mas_nueva("v1.3.0", "1.4.0"))
+        self.assertFalse(a.es_mas_nueva("", "1.4.0"))
+
+    def test_portable(self):
+        from videracatch import actualizar as a
+        local = os.environ.get("LOCALAPPDATA", "")
+        self.assertFalse(a.es_portable(os.path.join(local, "Programs", "VideraCatch")))
+        self.assertTrue(a.es_portable(r"D:\Programas\VideraCatch"))
+
 if __name__ == "__main__":
     unittest.main()
