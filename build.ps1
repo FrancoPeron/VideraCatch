@@ -69,7 +69,9 @@ if ($LASTEXITCODE -ne 0) { throw "Falló PyInstaller." }
 Paso "Armando VideraCatch_portable"
 $destino = Join-Path $raiz "VideraCatch_portable"
 New-Item -ItemType Directory -Force $destino | Out-Null
-Copy-Item "$raiz\dist\VideraCatch.exe" $destino -Force
+# El programa sale en carpeta: VideraCatch.exe + _internal (se reemplaza entera)
+if (Test-Path "$destino\_internal") { Remove-Item "$destino\_internal" -Recurse -Force }
+Copy-Item "$raiz\dist\VideraCatch\*" $destino -Recurse -Force
 $faltan = @()
 foreach ($h in $herramientas) {
     if (Test-Path "$raiz\$h") { Copy-Item "$raiz\$h" $destino -Force } else { $faltan += $h }

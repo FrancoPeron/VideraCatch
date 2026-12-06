@@ -20,6 +20,7 @@
 - **Video o solo audio** en la misma pantalla: un interruptor **Solo audio** pasa de un modo al otro.
 - **Editor de recorte visual**: vista previa del video, línea de tiempo con miniaturas (o con la onda de sonido en audio) y manijas para marcar inicio y fin.
 - **Zoom en la línea de tiempo** para conciertos y audios largos.
+- **Encuadre con seguimiento**: recortá a 9:16, 1:1 o 4:5 y el encuadre sigue solo a la persona o el objeto que marques, para pasar un video horizontal a vertical sin perderlo de vista.
 - **Pre-escucha** de la canción y reproducción de la selección con sonido antes de descargar.
 - **Corte exacto** siempre: el recorte empieza y termina justo donde marcaste.
 - **Calidad original**: el MP3 se guarda con la tasa de la pista original (hasta 256 kbps con YouTube Premium).
@@ -62,7 +63,7 @@ Dejá todos los archivos de la carpeta juntos:
 
 | Archivo | Para qué sirve |
 |---|---|
-| `VideraCatch.exe` | El programa |
+| `VideraCatch.exe` y `_internal\` | El programa |
 | `yt-dlp.exe` | Obtiene la información y descarga los videos |
 | `ffmpeg.exe` / `ffprobe.exe` | Une audio y video, recorta y convierte formatos |
 | `deno.exe` | Motor de JavaScript que yt-dlp necesita para YouTube |
@@ -90,10 +91,18 @@ Al abrirse, VideraCatch se fija si hay una versión nueva en Releases. Si la hay
 
 El botón con el reloj (al lado del de los colores) despliega tus últimas 100 descargas, con miniatura, fecha, tamaño, formato y si fue un recorte. Tocá una para abrirla o el ícono de carpeta para verla en el Explorador. Si moviste o borraste el archivo, la fila aparece en gris. **Borrar historial** vacía la lista sin tocar tus archivos.
 
+### Vista previa
+
+Al abrir un video se muestra enseguida **en HD (720p), directo desde internet**; el menú al lado de **Editar** cambia la calidad para ver (360p a 1080p) y es también la de la copia del editor. Lo elegido se recuerda. Esto no cambia la calidad del archivo que se descarga; una canción se escucha igual, sin bajarla. **▶** reproduce y la barra adelanta a cualquier momento. Si solo querés bajarlo, tocá **Descargar** directamente: no hace falta cargar el editor.
+
+Al tocar el buscador aparecen tus **búsquedas recientes** (se filtran mientras escribís; ↑ ↓ y Enter, o un clic, para repetir una; la ✕ quita una). Se guardan las que buscaste con Enter o Buscar y aquellas de las que abriste un resultado.
+
+La búsqueda muestra los resultados **agrupados por servicio** (YouTube, YouTube Music, SoundCloud) y cada grupo aparece apenas ese servicio responde, sin esperar a los demás.
+
 ### Recortar un fragmento
 
 1. Abrí un resultado como siempre.
-2. El editor de abajo se prepara solo: en video baja una copia liviana (360p) para editar; en audio dibuja la onda de sonido. Mientras no muevas las manijas, la selección abarca todo y se descarga completo.
+2. Tocá **Editar** (debajo del reproductor): se abre el editor, en una vista aparte. Primero una barra muestra cómo baja lo que necesita (en video una copia liviana de 360p; en audio la pista, para dibujar la onda) y después aparece el editor. Mientras no muevas las manijas, la selección abarca todo y se descarga completo. **← Vista previa** vuelve y descarta el recorte y el encuadre.
 3. Usá la línea de tiempo:
    - **Arrastrá las manijas** para marcar dónde empieza y dónde termina el recorte. Arriba de la selección ves cuántos segundos dura.
    - **Hacé clic (o arrastrá) en cualquier punto** para mover el cabezal blanco.
@@ -105,6 +114,21 @@ El botón con el reloj (al lado del de los colores) despliega tus últimas 100 d
 #### Zoom
 
 Para audios o videos largos, usá **−** y **+** (a la izquierda de Inicio) o la **rueda del mouse** sobre la línea de tiempo: acerca en el punto donde está el puntero. Con `Shift` + rueda o arrastrando la barrita de abajo te movés por el tramo. Tocá el nivel (por ejemplo `4×`) para volver a ver todo. Mientras reproduce, la vista sigue al cabezal.
+
+#### Encuadre (vertical, cuadrado…)
+
+El menú a la derecha de la duración recorta la imagen: **9:16 · Celular**, **1:1 · Cuadrado**, **4:5 · Vertical**, **16:9 · Ancho** o **Libre**. Arrastrá el recuadro para ubicarlo y agrandalo o achicalo desde las esquinas.
+
+#### Seguimiento: que el encuadre siga algo
+
+Con un encuadre elegido aparece una fila debajo de los controles:
+
+1. Poné el cabezal en un momento donde se vea bien lo que querés seguir (una persona, un auto, una pelota…).
+2. Tocá **Seguir algo** y marcá eso en el video arrastrando un recuadro (o haciendo clic encima). `Esc` cancela.
+3. VideraCatch lo sigue hacia adelante y hacia atrás dentro de la selección (unas 4 veces más rápido que el video). El encuadre queda centrado sobre eso y se mueve suave, sin temblar.
+4. Debajo de la línea de tiempo, una barrita marca el tramo seguido. Si algo lo tapa un momento o se mueve muy rápido, lo reencuentra solo. El seguimiento **se detiene en los cambios de plano** o si **lo pierde de vista** más de un segundo y medio, y te dice dónde: llevá el cabezal ahí y volvé a tocar **Seguir algo** para continuar.
+5. Para corregir, mové el encuadre a mano en ese momento: queda un **punto** (rombo en la línea) y **vuelve a seguir desde ahí** hacia adelante (y hacia atrás hasta donde el seguimiento ya estaba bien), así una sola corrección arregla todo lo que venía desviado. **+ Punto** guarda la posición actual (con varios puntos y sin seguimiento, el encuadre viaja de uno a otro, como un paneo), **− Punto** quita el más cercano al cabezal y **Borrar** vuelve al encuadre quieto.
+6. Al reproducir ves el encuadre moviéndose. Al descargar, el recorte se hace cuadro por cuadro sobre el video en la calidad elegida.
 
 #### Atajos del editor
 
@@ -185,9 +209,9 @@ cd VideraCatch
 
 El script:
 
-1. instala las dependencias de `requirements.txt` (CustomTkinter, Pillow, PyInstaller);
+1. instala las dependencias de `requirements.txt` (CustomTkinter, Pillow, OpenCV, PyInstaller);
 2. con `-DescargarHerramientas`, baja `yt-dlp.exe`, `ffmpeg.exe`/`ffprobe.exe` y `deno.exe` desde sus sitios oficiales;
-3. compila `VideraCatch.exe` con PyInstaller;
+3. compila el programa con PyInstaller (`VideraCatch.exe` + carpeta `_internal`, que arranca más rápido que un solo .exe);
 4. arma la carpeta `VideraCatch_portable\` lista para usar;
 5. con `-Zip`, crea `VideraCatch_portable.zip` para publicar;
 6. con `-Instalador`, crea además `VideraCatch-Setup.exe`, el instalador con el programa adentro.
@@ -216,6 +240,7 @@ py assets/make_logo.py
 - **Interfaz**: Python + [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter).
 - **Información y descargas**: [yt-dlp](https://github.com/yt-dlp/yt-dlp). La información del video se lee una sola vez (`-J`) y se reutiliza para la vista previa y la descarga (`--load-info-json`), que así arrancan varios segundos antes. El recorte usa `--download-sections`, así que solo se baja el fragmento pedido; siempre se agrega `--force-keyframes-at-cuts` para que el corte sea exacto.
 - **Editor**: al leer un video se baja una copia en 360p a la carpeta temporal. [FFmpeg](https://ffmpeg.org/) extrae las miniaturas de la línea de tiempo y el cuadro del cabezal. La reproducción decodifica fotogramas con FFmpeg (el ritmo lo marca el programa) y el audio del tramo se reproduce con el sonido de Windows, para que arranquen juntos.
+- **Seguimiento**: [OpenCV](https://opencv.org/) con VitTrack, una red neuronal chica (700 KB, de [OpenCV Zoo](https://github.com/opencv/opencv_zoo)) que sigue lo marcado sobre la copia de 360p, leída con FFmpeg. Si lo marcado es una persona (o su cara), un detector de personas (NanoDet-Plus, 3,8 MB, también de OpenCV Zoo) la reencuentra por el color de su ropa cuando algo la tapa o el tracker se confunde. Se corta en los cambios de plano (comparando histogramas de color) y cuando la pierde por más de unos segundos. El recorrido se suaviza y, al descargar, FFmpeg recorta cuadro por cuadro con `sendcmd` + `crop`.
 - **YouTube**: yt-dlp necesita un motor de JavaScript para resolver los desafíos de YouTube; se usa [Deno](https://deno.com/) incluido en la carpeta (o Node.js, si está instalado).
 
 ### Estructura
@@ -230,6 +255,7 @@ videracatch/
   iconos.py           Íconos, logos de servicios e ilustraciones (PIL)
   widgets.py          Pantalla del reproductor, línea de tiempo y tooltips
   player.py           Reproducción de la vista previa (video + audio)
+  seguimiento.py      Encuadre que sigue algo: tracker, detector de personas, recorrido y recorte móvil
   ytdlp.py            Armado de comandos de yt-dlp y lectura de su salida
   utils.py            Tiempos, nombres de archivo, ffmpeg
   config.py           Rutas, herramientas y preferencias
@@ -239,7 +265,7 @@ installer/            Instalador (instalador.py + Instalador.spec)
 VideraCatch.spec      Configuración de PyInstaller
 build.ps1             Compila y arma la carpeta portable
 requirements.txt      Dependencias de Python
-assets/               Logo (SVG original, PNG, ICO) y script que los genera
+assets/               Logo (SVG original, PNG, ICO), script que los genera y modelos de seguimiento (ONNX)
 docs/                 Capturas, banner y LEEME.txt de la carpeta portable
 ```
 
@@ -252,6 +278,8 @@ VideraCatch se apoya en estos proyectos, que se distribuyen junto al programa co
 - [Deno](https://github.com/denoland/deno): MIT
 - [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter): MIT
 - [Pillow](https://github.com/python-pillow/Pillow): MIT-CMU
+- [OpenCV](https://opencv.org/) y NumPy: Apache 2.0 y BSD
+- Modelos VitTrack y NanoDet-Plus de [OpenCV Zoo](https://github.com/opencv/opencv_zoo): Apache 2.0
 
 Las capturas usan [Big Buck Bunny](https://peach.blender.org/) (© Blender Foundation, CC BY 3.0).
 

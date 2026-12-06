@@ -48,6 +48,22 @@ def icono(nombre, tam, color="#ffffff"):
         d.polygon([(T * 0.02, T * 0.36), (T * 0.3, T * 0.36), (T * 0.12, T * 0.12)], fill=color)
         c = T / 2
         d.line((c, T * 0.3, c, c, T * 0.66, T * 0.62), fill=color, width=g, joint="curve")
+    elif nombre == "editar":
+        # Tijera: dos anillos abajo y las hojas cruzadas
+        r = T * 0.13
+        for cx in (T * 0.3, T * 0.7):
+            d.ellipse((cx - r, T * 0.72 - r, cx + r, T * 0.72 + r), outline=color, width=g)
+        d.line((T * 0.36, T * 0.6, T * 0.74, T * 0.06), fill=color, width=g)
+        d.line((T * 0.64, T * 0.6, T * 0.26, T * 0.06), fill=color, width=g)
+    elif nombre == "objetivo":
+        # Mira: círculo con cuatro marcas y un punto al centro
+        c = T / 2
+        d.ellipse((T * 0.2, T * 0.2, T * 0.8, T * 0.8), outline=color, width=g)
+        for a, b in (((c, T * 0.02), (c, T * 0.26)), ((c, T * 0.74), (c, T * 0.98)),
+                     ((T * 0.02, c), (T * 0.26, c)), ((T * 0.74, c), (T * 0.98, c))):
+            d.line((*a, *b), fill=color, width=g)
+        r = T * 0.09
+        d.ellipse((c - r, c - r, c + r, c + r), fill=color)
     elif nombre == "nota":
         t, x, y = T * 0.8, T * 0.4, T * 0.74
         d.ellipse((x - t * 0.3, y - t * 0.2, x + t * 0.14, y + t * 0.2), fill=color)

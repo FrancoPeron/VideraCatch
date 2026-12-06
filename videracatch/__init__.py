@@ -1,3 +1,3 @@
 ﻿"""VideraCatch — descargá videos de YouTube y, si querés, recortalos con un editor visual."""
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"

@@ -251,10 +251,14 @@ def cmd_info(url, ipv4=False):
     return _base(ipv4) + ["--no-warnings", "-J", url]
 
 
-def cmd_preview(origen, destino, ipv4=False):
+def cmd_preview(origen, destino, ipv4=False, alto=720):
+    """Copia para el editor, en la calidad de visualización elegida (`alto`: lado corto en px)."""
     return (_base(ipv4)
             + ["--newline", "--no-part", "--no-warnings", "--progress",
-               "-f", "bv*+ba/b", "-S", "res:360,ext:mp4:m4a", "--merge-output-format", "mp4",
+               # El audio de la vista previa es solo para escuchar mientras se edita: el más liviano
+               # H.264 (no AV1): se decodifica mucho más rápido al mover el cabezal, reproducir y seguir
+               "-f", "bv[ext=mp4]+ba[abr<80][protocol^=http]/bv[ext=mp4]+ba[abr<140][protocol^=http]/bv*+ba/b",
+               "-S", f"res:{int(alto)},vcodec:avc,ext:mp4:m4a", "--merge-output-format", "mp4",
                "-o", destino, "--print", "after_move:FILE %(filepath)s",
                "--progress-template", PROG_TEMPLATE]
             + _ffmpeg() + origen)
@@ -309,7 +313,75 @@ def leer_info(data):
         "calidades": calidades_de(data),          # dict: nombre visible -> altura real
         "dimensiones": dimensiones_de(data),      # dict: nombre visible -> (ancho, alto)
         "audios": audios_de(data),
+        "stream_audio": stream_audio(data),
+        "vistas": vistas_de(data),                # calidades para ver (vista previa y editor)
+        "streams": {v: stream_cuadros(data, int(v[:-1])) for v in VISTAS},
     }
+
+
+VISTAS = ["1080p", "720p", "480p", "360p"]      # calidades para ver (de mayor a menor, como el menú)
+VISTA_DEFECTO = "720p"                          # HD
+VISTA_ALTO = 720
+
+
+def _lado_corto(f):
+    h, w = f.get("height") or 0, f.get("width") or 0
+    return min(h, w) if h and w else h
+
+
+def vistas_de(data):
+    """Calidades para ver que tiene el video: hasta su resolución real (y como mínimo 360p)."""
+    lados = [_lado_corto(f) for f in data.get("formats") or [] if f.get("vcodec") not in (None, "none")]
+    tope = max(lados, default=0)
+    return [v for v in VISTAS if int(v[:-1]) <= tope * 1.05] or VISTAS[-1:]
+
+
+def vista_para(disponibles, pedida):
+    """La calidad pedida si está; si no, la más alta que no la pase (o la más baja que haya)."""
+    if pedida in disponibles:
+        return pedida
+    alto = lambda v: int(v[:-1])                    # noqa: E731
+    debajo = [v for v in disponibles if alto(v) <= alto(pedida)]
+    return max(debajo, key=alto) if debajo else min(disponibles, key=alto)
+
+
+def stream_cuadros(data, alto_max=VISTA_ALTO):
+    """(url, user-agent) de un formato con video de hasta `alto_max` que ffmpeg puede leer
+    salteando (http, no m3u8): la vista previa se reproduce de acá sin bajar nada, y en el editor
+    se ven los cuadros mientras baja la copia de edición. None si no hay."""
+    candidatos = []
+    for f in data.get("formats") or []:
+        if (f.get("vcodec") in (None, "none") or not f.get("url") or not f.get("height")
+                or f.get("protocol") not in ("https", "http")):
+            continue
+        h = _lado_corto(f)                                          # «720p» también en videos verticales
+        avc = str(f.get("vcodec") or "").startswith("avc")         # H.264: se decodifica rápido
+        candidatos.append((h <= alto_max, h if h <= alto_max else -h, avc, f))
+    if not candidatos:
+        return None
+    f = max(candidatos, key=lambda c: c[:3])[3]
+    return f["url"], (f.get("http_headers") or {}).get("User-Agent")
+
+
+def stream_audio(data, hls=False):
+    """Link directo al audio para la vista previa: calidad normal (~128 kbps), no la máxima.
+    Con hls=True también sirve una lista m3u8 (SoundCloud a veces solo tiene esas)."""
+    protocolos = ("https", "http") + (("m3u8_native", "m3u8") if hls else ())
+    candidatos = []
+    for f in data.get("formats") or []:
+        if (f.get("acodec") in (None, "none") or f.get("vcodec") not in (None, "none") or not f.get("url")
+                or f.get("protocol") not in protocolos):
+            continue
+        abr = f.get("abr") or 0
+        candidatos.append((f.get("protocol") in ("https", "http"), abr <= 170, abr if abr <= 170 else -abr,
+                           f.get("ext") == "m4a", f))
+    if candidatos:
+        return max(candidatos, key=lambda c: c[:4])[4]["url"]
+    # Sin audio aparte: un formato que traiga los dos (p. ej. los «progresivos»)
+    juntos = [f for f in data.get("formats") or [] if f.get("acodec") not in (None, "none")
+              and f.get("vcodec") not in (None, "none") and f.get("url")
+              and f.get("protocol") in ("https", "http")]
+    return min(juntos, key=lambda f: f.get("height") or 0)["url"] if juntos else None
 
 
 def _aspecto(data):
@@ -329,8 +401,9 @@ def filtro_encuadre(rect):
             f":x=trunc(iw*{x:.6f}):y=trunc(ih*{y:.6f})")
 
 
-def cmd_encuadre(ffmpeg, entrada, salida, rect, formato):
-    """Recorta la imagen del video ya descargado (re-codifica el video, copia el audio)."""
+def cmd_encuadre(ffmpeg, entrada, salida, rect, formato, filtro=None):
+    """Recorta la imagen del video ya descargado (re-codifica el video, copia el audio).
+    `filtro`: otro filtro de recorte (p. ej. el que se mueve siguiendo algo)."""
     if formato == "webm":
         video = ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1",
                  "-deadline", "good", "-cpu-used", "4"]
@@ -338,7 +411,7 @@ def cmd_encuadre(ffmpeg, entrada, salida, rect, formato):
         video = ["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p"]
     extra = ["-movflags", "+faststart"] if formato == "mp4" else []
     return ([ffmpeg, "-v", "error", "-y", "-nostats", "-progress", "pipe:1", "-i", entrada,
-             "-map", "0:v:0", "-map", "0:a?", "-vf", filtro_encuadre(rect)]
+             "-map", "0:v:0", "-map", "0:a?", "-vf", filtro or filtro_encuadre(rect)]
             + video + ["-c:a", "copy"] + extra + [salida])
 
 

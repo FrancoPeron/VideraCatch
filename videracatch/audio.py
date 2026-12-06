@@ -203,6 +203,31 @@ class FilaPista(ctk.CTkFrame):
         self.thumb.configure(image=self._mini)
 
 
+class GrupoServicio(ctk.CTkFrame):
+    """Título de un grupo de resultados: logo, servicio y cuántos hay."""
+
+    def __init__(self, master, fuente, cantidad, f_titulo, f_meta):
+        super().__init__(master, fg_color="transparent")
+        logo = logo_servicio(fuente, 36)
+        self._logo = ctk.CTkImage(logo, logo, size=(18, 18))
+        ctk.CTkLabel(self, text="", image=self._logo, width=18).grid(row=0, column=0, padx=(6, 8))
+        ctk.CTkLabel(self, text=fuente, font=f_titulo, text_color=TEXT, anchor="w").grid(row=0, column=1)
+        self.l_cantidad = ctk.CTkLabel(self, text="", font=f_meta, text_color=MUTED, anchor="w")
+        self.l_cantidad.grid(row=0, column=2, padx=(10, 0))
+        self.grid_columnconfigure(3, weight=1)
+        self.set_cantidad(cantidad)
+
+    def set_cantidad(self, cantidad, color=MUTED):
+        """Cuántos hay; None mientras se busca; un texto para avisos («No se pudo buscar»)."""
+        if cantidad is None:
+            texto = "Buscando…"
+        elif isinstance(cantidad, str):
+            texto = cantidad
+        else:
+            texto = f"{cantidad} resultado{'s' if cantidad != 1 else ''}"
+        self.l_cantidad.configure(text=texto, text_color=color)
+
+
 class ListaAudio(ctk.CTkFrame):
     """Panel izquierdo de la pestaña Audio: encabezado, resultados con scroll y estados vacío/cargando."""
 
@@ -212,6 +237,7 @@ class ListaAudio(ctk.CTkFrame):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         self.filas = []
+        self._extras = []                     # títulos de grupo y botones «Ver más»
         self.l_cabecera = ctk.CTkLabel(self, text="Resultados", font=f_cabecera, text_color=TEXT, anchor="w")
         self.l_cabecera.grid(row=0, column=0, sticky="ew", padx=18, pady=(14, 8))
         self.scroll = ctk.CTkScrollableFrame(self, fg_color="transparent", corner_radius=0,
@@ -230,9 +256,12 @@ class ListaAudio(ctk.CTkFrame):
                    ilustracion=True)
 
     def _limpiar(self):
-        for f in self.filas:
-            f.destroy()
-        self.filas = []
+        for g in getattr(self, "_grupos", {}).values():
+            g["esq"].detener()
+        for f in self.filas + self._extras:
+            if f.winfo_exists():
+                f.destroy()
+        self.filas, self._extras, self._grupos = [], [], {}
         self.esqueleto.detener()
         self.esqueleto.grid_remove()
         self.l_vacio.grid_remove()
@@ -267,14 +296,100 @@ class ListaAudio(ctk.CTkFrame):
         self.esqueleto.grid(row=0, column=0, sticky="ew", padx=12)
         self.esqueleto.iniciar()
 
+    VISIBLES = 5                          # por grupo, antes de «Ver más»
+
     def mostrar(self, pistas, cabecera, al_elegir, al_escuchar, al_descargar):
+        """Los resultados agrupados por servicio (en el orden en que aparece cada uno).
+        `filas` queda en el mismo orden que `pistas` (las miniaturas llegan por índice)."""
         self._limpiar()
         self.l_cabecera.configure(text=cabecera)
+        grupos = {}
         for i, p in enumerate(pistas):
-            fila = FilaPista(self.scroll, p, al_elegir, al_escuchar, al_descargar, *self._fuentes)
-            fila.grid(row=i, column=0, sticky="ew", padx=(4, 8), pady=(0, 6))
-            self.filas.append(fila)
+            grupos.setdefault(p["fuente"] or "Link", []).append(i)
+        self.filas = [None] * len(pistas)
+        varios = len(grupos) > 1
+        fila_grid = 0
+        for n_grupo, (fuente, indices) in enumerate(grupos.items()):
+            if varios:
+                g = GrupoServicio(self.scroll, fuente, len(indices), *self._fuentes)
+                g.grid(row=fila_grid, column=0, sticky="ew", padx=(4, 8), pady=(14 if n_grupo else 4, 8))
+                self._extras.append(g)
+                fila_grid += 1
+            ocultas = []
+            for k, i in enumerate(indices):
+                fila = FilaPista(self.scroll, pistas[i], al_elegir, al_escuchar, al_descargar, *self._fuentes)
+                fila.grid(row=fila_grid, column=0, sticky="ew", padx=(4, 8), pady=(0, 6))
+                if varios and k >= self.VISIBLES:
+                    fila.grid_remove()                    # recuerda su lugar para «Ver más»
+                    ocultas.append(fila)
+                self.filas[i] = fila
+                fila_grid += 1
+            if ocultas:
+                b = ctk.CTkButton(self.scroll, text=f"Ver {len(ocultas)} más de {fuente}  ▾",
+                                  font=self._fuentes[1], height=28, corner_radius=8, fg_color=CONTROL,
+                                  hover_color=CONTROL_HOVER, text_color=MUTED)
+                b.configure(command=lambda b=b, o=ocultas: self._ver_mas(b, o))
+                b.grid(row=fila_grid, column=0, sticky="w", padx=(6, 8), pady=(0, 6))
+                self._extras.append(b)
+                fila_grid += 1
         return self.filas
+
+    # ── Resultados que van llegando: un grupo por servicio ──
+
+    def preparar_grupos(self, cabecera, fuentes, al_elegir, al_escuchar, al_descargar):
+        """Arma los grupos vacíos (con su esqueleto animado) en el orden dado; cada servicio se
+        completa con `llenar_grupo` apenas responde, sin esperar a los demás."""
+        self._limpiar()
+        self.l_cabecera.configure(text=cabecera)
+        self._acciones = (al_elegir, al_escuchar, al_descargar)
+        for k, fuente in enumerate(fuentes):
+            marco = ctk.CTkFrame(self.scroll, fg_color="transparent")
+            marco.grid(row=k, column=0, sticky="ew")
+            marco.grid_columnconfigure(0, weight=1)
+            cab = GrupoServicio(marco, fuente, None, *self._fuentes)
+            cab.grid(row=0, column=0, sticky="ew", padx=(4, 8), pady=(14 if k else 4, 8))
+            esq = Esqueleto(marco, SURFACE, [(0.62, 14, 10), (0.36, 10, 8)] * 2)
+            esq.grid(row=1, column=0, sticky="ew", padx=(14, 18), pady=(0, 10))
+            esq.iniciar()
+            self._extras.append(marco)
+            self._grupos[fuente] = {"marco": marco, "cab": cab, "esq": esq}
+
+    def llenar_grupo(self, fuente, pistas, error=None):
+        """Pone los resultados de un servicio en su grupo. Devuelve las filas nuevas."""
+        g = self._grupos.get(fuente)
+        if g is None:
+            return []
+        g["esq"].detener()
+        g["esq"].grid_remove()
+        if not pistas:
+            g["cab"].set_cantidad("No se pudo buscar" if error else "Sin resultados", FAINT)
+            return []
+        g["cab"].set_cantidad(len(pistas))
+        nuevas, ocultas = [], []
+        for k, p in enumerate(pistas):
+            fila = FilaPista(g["marco"], p, *self._acciones, *self._fuentes)
+            fila.grid(row=k + 1, column=0, sticky="ew", padx=(4, 8), pady=(0, 6))
+            if k >= self.VISIBLES:
+                fila.grid_remove()
+                ocultas.append(fila)
+            nuevas.append(fila)
+        if ocultas:
+            b = ctk.CTkButton(g["marco"], text=f"Ver {len(ocultas)} más de {fuente}  ▾",
+                              font=self._fuentes[1], height=28, corner_radius=8, fg_color=CONTROL,
+                              hover_color=CONTROL_HOVER, text_color=MUTED)
+            b.configure(command=lambda b=b, o=ocultas: self._ver_mas(b, o))
+            b.grid(row=len(pistas) + 1, column=0, sticky="w", padx=(6, 8), pady=(0, 6))
+        self.filas.extend(nuevas)
+        return nuevas
+
+    def set_cabecera(self, texto):
+        self.l_cabecera.configure(text=texto)
+
+    @staticmethod
+    def _ver_mas(boton, filas):
+        for f in filas:
+            f.grid()
+        boton.grid_remove()
 
     def aplicar_acento(self):
         if self._con_ilus:

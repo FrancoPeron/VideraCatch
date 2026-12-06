@@ -75,10 +75,14 @@ CURSORES_ENCUADRE = {"nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw",
 
 
 class Pantalla(tk.Canvas):
-    def __init__(self, master, al_click=None, al_mover_encuadre=None, fondo="#000000", radio=14, **kw):
+    def __init__(self, master, al_click=None, al_mover_encuadre=None, al_soltar_encuadre=None,
+                 fondo="#000000", radio=14, **kw):
         super().__init__(master, bg="#000000", highlightthickness=0, **kw)
         self._al_click = al_click
         self._al_mover_encuadre = al_mover_encuadre
+        self._al_soltar_encuadre = al_soltar_encuadre   # (rect) al terminar de acomodarlo a mano
+        self._eligiendo = None        # fn(caja) mientras se marca qué seguir
+        self._caja_eleg = None        # (x0, y0, x1, y1) de la caja que se está marcando
         self._encuadre = None         # None, relación ancho/alto del recorte, o "libre"
         self._rect = None             # recorte (x, y, ancho, alto) en 0..1 del video
         self._aspecto = None          # relación real del video (para ubicar el recorte)
@@ -130,7 +134,9 @@ class Pantalla(tk.Canvas):
         self._cursor()
 
     def _cursor(self, zona=None):
-        if zona in CURSORES_ENCUADRE:
+        if self._eligiendo:
+            cursor = "crosshair"
+        elif zona in CURSORES_ENCUADRE:
             cursor = CURSORES_ENCUADRE[zona]
         else:
             cursor = "hand2" if self._play or self._reproduciendo else ""
@@ -162,6 +168,78 @@ class Pantalla(tk.Canvas):
 
     def recorte(self):
         return self._rect
+
+    def set_rect(self, rect):
+        """Ubica el recorte sin avisar (lo mueve el seguimiento). No interrumpe un arrastre."""
+        if self._encuadre and rect and rect != self._rect and not self._arrastrando:
+            self._rect = rect
+            self._dibujar_encuadre()
+
+    # ── Elegir qué seguir ───────────────────────────────────────────────────
+
+    @property
+    def eligiendo(self):
+        return self._eligiendo is not None
+
+    def elegir_objetivo(self, al_elegir):
+        """Modo «marcar»: se arrastra una caja sobre lo que hay que seguir (o se hace clic encima).
+        al_elegir recibe la caja (x, y, ancho, alto) en 0..1 del video."""
+        self._eligiendo = al_elegir
+        self._caja_eleg = None
+        self._cursor()
+        self._dibujar_icono()
+        self._dibujar_eleccion()
+
+    def cancelar_eleccion(self):
+        if self._eligiendo:
+            self._eligiendo = None
+            self._caja_eleg = None
+            self.delete("eleccion")
+            self._cursor()
+            self._dibujar_icono()
+
+    def _dibujar_eleccion(self):
+        self.delete("eleccion")
+        if not self._eligiendo:
+            return
+        w, _h = self.tamano()
+        s = _escala(self)
+        alto = round(34 * s)
+        if getattr(self, "_ph_aviso", None) is None or self._ph_aviso.width() != w:
+            self._ph_aviso = ImageTk.PhotoImage(Image.new("RGBA", (w, alto), (0, 0, 0, 170)))
+        self.create_image(0, 0, image=self._ph_aviso, anchor="nw", tags="eleccion")
+        self.create_text(w // 2, alto // 2, fill="#ffffff", font=("Segoe UI", 10), tags="eleccion",
+                         text="Marcá con el mouse lo que querés seguir (o hacé clic encima)   ·   Esc cancela")
+        if self._caja_eleg:
+            x0, y0, x1, y1 = self._caja_eleg
+            caja = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+            self.create_rectangle(*caja, outline="#000000", width=4, tags="eleccion")
+            self.create_rectangle(*caja, outline="#ffffff", width=2, tags="eleccion")
+        self.tag_raise("eleccion")
+
+    def _terminar_eleccion(self, e):
+        x0, y0, _x1, _y1 = self._caja_eleg
+        vx, vy, vw, vh = self._rect_video()
+        if vw < 4 or vh < 4:
+            return self.cancelar_eleccion()
+        if abs(e.x - x0) + abs(e.y - y0) < 8:          # un clic: una caja chica alrededor
+            lado = 0.2 * min(vw, vh)
+            x0, y0, x1, y1 = e.x - lado / 2, e.y - lado / 2, e.x + lado / 2, e.y + lado / 2
+        else:
+            x1, y1 = e.x, e.y
+
+        def nx(v):
+            return min(1.0, max(0.0, (v - vx) / vw))
+
+        def ny(v):
+            return min(1.0, max(0.0, (v - vy) / vh))
+
+        a, b = nx(min(x0, x1)), nx(max(x0, x1))
+        c, d = ny(min(y0, y1)), ny(max(y0, y1))
+        al_elegir = self._eligiendo
+        self.cancelar_eleccion()
+        if b - a >= 0.01 and d - c >= 0.01:
+            al_elegir((a, c, b - a, d - c))
 
     def _avisar(self):
         if self._al_mover_encuadre:
@@ -195,7 +273,7 @@ class Pantalla(tk.Canvas):
 
     def _zona(self, x, y):
         """Qué parte del recorte está bajo el mouse: esquina ('nw'…), lado ('n'…), 'mover' o None."""
-        if not self._encuadre or not self._rect:
+        if not self._encuadre or not self._rect or self._eligiendo:
             return None
         cx, cy, cw, ch = self._rect_encuadre()
         t = 10
@@ -290,10 +368,19 @@ class Pantalla(tk.Canvas):
         self.tag_raise("icono")
 
     def _presionar(self, e):
+        if self._eligiendo:
+            self._caja_eleg = (e.x, e.y, e.x, e.y)
+            self._press = None
+            return
         self._press = (e.x, e.y, self._rect, self._zona(e.x, e.y))
         self._arrastrando = False
 
     def _arrastrar(self, e):
+        if self._eligiendo:
+            if self._caja_eleg:
+                self._caja_eleg = self._caja_eleg[:2] + (e.x, e.y)
+                self._dibujar_eleccion()
+            return
         if not self._press:
             return
         px, py, r0, zona = self._press
@@ -313,10 +400,17 @@ class Pantalla(tk.Canvas):
         self._avisar()
 
     def _soltar(self, e):
+        if self._eligiendo:
+            if self._caja_eleg:
+                self._terminar_eleccion(e)
+            return
         if self._press and not self._arrastrando:
             self._click(e)
+        movido = self._arrastrando and self._press and self._press[3]
         self._press = None
         self._arrastrando = False
+        if movido and self._al_soltar_encuadre:
+            self._al_soltar_encuadre(self._rect)
 
     def reproduciendo(self, activo):
         self._reproduciendo = activo
@@ -359,7 +453,7 @@ class Pantalla(tk.Canvas):
     def _dibujar_icono(self):
         """El ícono es un elemento aparte, encima del video: no obliga a redibujar el fotograma."""
         self.delete("icono")
-        if self._cargando or self._mensaje:
+        if self._cargando or self._mensaje or self._eligiendo:
             return
         tipo = "pausa" if self._reproduciendo and self._ver_pausa else ("play" if self._play else None)
         if tipo:
@@ -436,6 +530,7 @@ class Pantalla(tk.Canvas):
                              font=("Segoe UI", 11))
         self._dibujar_esquinas(0, 0, w, h)       # la pantalla entera tiene esquinas redondeadas
         self._dibujar_icono()
+        self._dibujar_eleccion()
         if self._cargando:
             cx, cy, r = w // 2, h // 2, 20
             self.create_image(cx, cy, anchor="center", tags="spin")
@@ -703,7 +798,7 @@ class LineaDeTiempo(tk.Canvas):
         self.s = s
         self.PAD, self.TOP, self.STRIP_H = round(16 * s), round(20 * s), round(38 * s)
         self.MANIJA, self.AGARRE = round(11 * s), round(12 * s)
-        super().__init__(master, bg=SURFACE, highlightthickness=0, height=round(90 * s))
+        super().__init__(master, bg=SURFACE, highlightthickness=0, height=round(96 * s))
         self.al_cambiar = al_cambiar                # (ini, fin, cual) mientras se arrastra
         self.al_mover_cabezal = al_mover_cabezal    # (t, soltado)
         self.dur = None
@@ -721,6 +816,7 @@ class LineaDeTiempo(tk.Canvas):
         self.v0 = self.v1 = 0.0           # tramo visible (zoom): de v0 a v1 segundos
         self.al_zoom = None               # fn(zoom) para mostrar el nivel afuera
         self._clave_base = None
+        self._seg = ([], [])              # (tramos seguidos [(t0, t1)], puntos a mano [t])
         self._crear_items()
         self.bind("<Configure>", lambda _e: self._layout(forzar=True))
         self.bind("<ButtonPress-1>", self._press)
@@ -847,6 +943,12 @@ class LineaDeTiempo(tk.Canvas):
             return
         self._dibujar_cabezal()
 
+    def set_seguimiento(self, tramos, manuales):
+        """Marca debajo de la tira lo que sigue el encuadre: barritas en los tramos seguidos solos
+        y rombos en los puntos puestos a mano."""
+        self._seg = (list(tramos), list(manuales))
+        self._dibujar_seg()
+
     def set_mensaje(self, texto):
         """Texto del estado vacío (antes de que haya duración)."""
         self.itemconfigure(self.i_vacio_txt, text=texto)
@@ -858,6 +960,7 @@ class LineaDeTiempo(tk.Canvas):
         self._ancho_tira = None
         self._clave_base = None
         self.v0 = self.v1 = 0.0
+        self._seg = ([], [])
         self._layout(forzar=True)
 
     # Dibujo
@@ -897,7 +1000,7 @@ class LineaDeTiempo(tk.Canvas):
             self.itemconfigure(self.i_brillante, image="")
             self.itemconfigure(self.i_sel_fondo, state="normal")
 
-        yt = y1 + round(14 * self.s)
+        yt = y1 + round(19 * self.s)
         for i, item in enumerate(self.i_regla):
             t = self.v0 + (self.v1 - self.v0) * i / 4
             self.coords(item, self._x(t), yt)
@@ -907,6 +1010,7 @@ class LineaDeTiempo(tk.Canvas):
         if forzar:
             self._recorte = None
         self._dibujar_rango()
+        self._dibujar_seg()
         self._dibujar_cabezal()
 
     def _dibujar_zoom(self):
@@ -916,7 +1020,7 @@ class LineaDeTiempo(tk.Canvas):
         if self.al_zoom:
             self.al_zoom(z)
         # Barra: dónde está el tramo visible dentro del total
-        yb = self.TOP + self.STRIP_H + round(25 * s)
+        yb = self.TOP + self.STRIP_H + round(30 * s)
         if z > 1.001:
             self.itemconfigure("zoombar", state="normal")
             self.coords(self.i_barra, x0, yb, x1, yb + 4 * s)
@@ -934,6 +1038,8 @@ class LineaDeTiempo(tk.Canvas):
             self.itemconfigure(m, fill=tema.SEL, outline=tema.SEL)
         for g in self.i_agarres:
             self.itemconfigure(g, fill=tema.SEL_AGARRE)
+        if hasattr(self, "_seg"):
+            self._dibujar_seg()
 
     def _dibujar_rango(self):
         if not self.dur:
@@ -975,6 +1081,29 @@ class LineaDeTiempo(tk.Canvas):
         self.coords(self.i_dur, (xi + xf) / 2, round(9 * self.s))
         texto = f"{self.fin - self.ini:.1f} s"
         self.itemconfigure(self.i_dur, text=texto + "  ·  fija" if self.fija else texto)
+
+    def _dibujar_seg(self):
+        self.delete("seg")
+        tramos, manuales = self._seg
+        if not self.dur or not (tramos or manuales):
+            return
+        s = self.s
+        x0, x1 = self._x0x1()
+        y = self.TOP + self.STRIP_H + round(7 * s)
+        g = max(2, round(3 * s))
+        for a, b in tramos:
+            xa, xb = max(x0, self._x(a)), min(x1, self._x(b))
+            if xb - xa >= 1:
+                self.create_rectangle(xa, y, xb, y + g, fill=tema.SEL, outline="", tags="seg")
+        r = max(3, round(4.5 * s))
+        ym = y + g / 2
+        for t in manuales:
+            x = self._x(t)
+            if x0 - r <= x <= x1 + r:
+                self.create_polygon(x, ym - r, x + r, ym, x, ym + r, x - r, ym, fill="#ffffff",
+                                    outline=tema.SEL, width=max(1, round(1.5 * s)), tags="seg")
+        self.tag_raise(self.i_cab_linea)
+        self.tag_raise(self.i_cab_punta)
 
     def _dibujar_cabezal(self):
         if not self.dur:

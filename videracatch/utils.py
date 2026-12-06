@@ -95,20 +95,23 @@ def bajar_imagen(url):
         return Image.open(io.BytesIO(r.read())).convert("RGB")
 
 
-def frame_en(ruta, t, alto=None, rapido=False):
-    """Extrae un fotograma de un archivo local en el segundo t.
-    rapido=True decodifica sólo fotogramas clave (ideal para miniaturas)."""
+def frame_en(ruta, t, alto=None, rapido=False, agente=None):
+    """Extrae un fotograma de un archivo local (o de un link directo) en el segundo t.
+    rapido=True decodifica sólo fotogramas clave (ideal para miniaturas).
+    agente: User-Agent para leer de un link."""
     from PIL import Image
     cmd = [FFMPEG, "-v", "error"]
     if rapido:
         cmd += ["-skip_frame", "nokey"]
+    if agente:
+        cmd += ["-user_agent", agente]
     cmd += ["-ss", f"{max(0.0, t):.3f}", "-i", ruta, "-frames:v", "1"]
     if alto:
         cmd += ["-vf", f"scale=-2:{alto}"]
     cmd += ["-f", "image2pipe", "-c:v", "bmp", "-"]
     r = subprocess.run(cmd, capture_output=True, timeout=20, creationflags=NO_WINDOW)
     if not r.stdout:
-        return frame_en(ruta, t, alto) if rapido else None
+        return frame_en(ruta, t, alto, agente=agente) if rapido else None
     return Image.open(io.BytesIO(r.stdout)).convert("RGB")
 
 

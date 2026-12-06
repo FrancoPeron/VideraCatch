@@ -1,6 +1,5 @@
 """Ventana principal de VideraCatch."""
 
-import itertools
 import json
 import os
 import queue
@@ -14,13 +13,13 @@ import urllib.request
 import webbrowser
 import hashlib
 import tkinter as tk
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from tkinter import filedialog
 
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk
 
-from . import __version__, actualizar, cuenta
+from . import __version__, actualizar, cuenta, seguimiento
 from . import theme as tema
 from . import ytdlp
 from .config import (APP, CONFIG_DIR, carpeta_musica, FFMPEG, ICONO, NO_WINDOW, TEMP_DIR, WORDMARK_PNG, YTDLP, cargar_config,
@@ -28,7 +27,7 @@ from .config import (APP, CONFIG_DIR, carpeta_musica, FFMPEG, ICONO, NO_WINDOW, 
 from .audio import ListaAudio
 from .iconos import icono
 from .audio import boton_escucha, boton_play_grande
-from .player import PreEscucha, Reproduccion, ReproduccionAudio
+from .player import PreEscucha, Reproduccion, ReproduccionAudio, ReproduccionStream, StreamAudio
 from .theme import (BG, BORDER, CONTROL, CONTROL_BORDER, CONTROL_HOVER, ERR, FAINT, MUTED, OK, SURFACE,
                     SURFACE_2, TEXT)
 from .utils import (onda, bajar_imagen, env_utf8, escapar_plantilla, fmt_preciso, fmt_tiempo, frame_en,
@@ -93,6 +92,12 @@ class VideraCatch(ctk.CTk):
         self._desc_meta = None
         self._busqueda_job = None
         self._ultima_consulta = ""
+        # Búsquedas recientes (las que se buscaron a propósito o de las que se abrió un resultado)
+        self._busquedas = [b for b in self.cfg.get("busquedas", []) if isinstance(b, str) and b.strip()]
+        self._sug = None                  # desplegable de búsquedas recientes (Toplevel)
+        self._sug_filas = []              # [(texto, fila)]
+        self._sug_sel = -1                # fila marcada con las flechas
+        self._menu_ed = None              # «¿En qué calidad editar?» (al tocar Editar en un video)
         self._carpetas = {"video": self.carpeta,
                           "audio": g_audio if g_audio and os.path.isdir(g_audio) else carpeta_musica()}
         self._formatos = {"video": self.cfg.get("formato"), "audio": self.cfg.get("formato_audio")}
@@ -128,6 +133,11 @@ class VideraCatch(ctk.CTk):
         self._trabajo = None          # parámetros de la descarga en curso
         self._fase_encuadre = False   # True mientras ffmpeg recorta la imagen
         self.enc_rect = None          # recorte elegido (x, y, ancho, alto) en 0..1, o None
+        self.recorrido = seguimiento.Recorrido()   # el encuadre siguiendo algo (vacío = fijo)
+        self._siguiendo = None        # Event de cancelación mientras se sigue algo
+        self._seg_info = ""           # resultado del último seguimiento, para la fila del editor
+        self._seg_paradas = []        # [(t para marcar, t donde paró)] de los seguimientos
+        self._tamanos = []            # [(t, ancho, alto)] de lo seguido (para re-seguir desde una corrección)
 
         # Estado del video / editor
         self.duracion = None
@@ -139,6 +149,18 @@ class VideraCatch(ctk.CTk):
         self._info_n = 0
         self.preview_url = None       # URL para la que se preparó la vista previa
         self.preview_path = None      # archivo local de baja calidad listo
+        self._frame_url = None        # (link, user-agent) del video en la calidad para ver (vista previa)
+        self._streams = {}            # calidad para ver -> (link, user-agent)
+        self._vistas = list(ytdlp.VISTAS)   # calidades para ver que tiene el video
+        v = self.cfg.get("calidad_vista")
+        self.calidad_vista = v if v in ytdlp.VISTAS else ytdlp.VISTA_DEFECTO   # elegida (HD de entrada)
+        self._audio_stream = None     # link del audio para la vista previa
+        self.editando = False         # vista previa (False) o editor (True), en Video y en Audio
+        self._stream_pista = None     # (url del tema, link directo del audio) para escucharlo sin bajarlo
+        self._play_pendiente = None   # tema que se pidió escuchar antes de tener su link
+        self._carga_stream = False    # el anillo de carga es de la reproducción desde internet
+        self._arrastrando_vista = False
+        self._reanudar = False        # se estaba reproduciendo al adelantar: sigue al soltar
         self.preview_proc = None
         self.preview_intentos = 0
         self.repro = None
@@ -152,6 +174,7 @@ class VideraCatch(ctk.CTk):
         self.f_word_b = ctk.CTkFont("Segoe UI", 22, "bold")
         self.f_label = ctk.CTkFont("Segoe UI", 12)
         self.f_small = ctk.CTkFont("Segoe UI", 11)
+        self.f_caps = ctk.CTkFont("Segoe UI", 10, "bold")
         self.f_body = ctk.CTkFont("Segoe UI", 14)
         self.f_video = ctk.CTkFont("Segoe UI", 15, "bold")
         self.f_btn = ctk.CTkFont("Segoe UI", 15, "bold")
@@ -165,6 +188,7 @@ class VideraCatch(ctk.CTk):
         self.after(80, self._procesar_cola)
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
         self.bind_all("<KeyPress-space>", self._tecla_play)
+        self.bind("<Escape>", lambda _e: self._cancelar_eleccion(), add="+")
         for tecla, accion in (("i", self._marcar_inicio), ("o", self._marcar_fin)):
             for k in (tecla, tecla.upper()):
                 self.bind_all(f"<KeyPress-{k}>", lambda e, a=accion: self._tecla(e, a))
@@ -228,7 +252,7 @@ class VideraCatch(ctk.CTk):
 
         self._construir_visor(izq)
         self._construir_panel(der)
-        self.editor.grid(row=1, column=0, sticky="ew", pady=(14, 0))
+        self._mostrar_editor_o_vista()
         self._actualizar_seleccion()
         if self.m_calidad.get() == ytdlp.SOLO_AUDIO:
             self.m_encuadre.configure(state="disabled")
@@ -250,8 +274,16 @@ class VideraCatch(ctk.CTk):
             marca.grid(row=0, column=0)
             ctk.CTkLabel(marca, text="Videra", font=self.f_word, text_color=TEXT).grid(row=0, column=0)
             ctk.CTkLabel(marca, text="Catch", font=self.f_word_b, text_color=TEXT).grid(row=0, column=1)
-        # El buscador, único, al lado del logo
-        self._construir_barra_url(head).grid(row=0, column=1, sticky="ew", padx=(24, 16))
+        # El buscador, único, al lado del logo. Fuera de los resultados, a su izquierda va «← volver»
+        # (en el encabezado y no en una fila aparte, para no robarle alto al video)
+        centro = ctk.CTkFrame(head, fg_color="transparent")
+        centro.grid(row=0, column=1, sticky="ew", padx=(24, 16))
+        centro.grid_columnconfigure(1, weight=1)
+        self.b_volver = self._ghost(centro, "←  Resultados", self._volver,
+                                    width=0, height=40, text_color=MUTED)
+        self.b_volver.grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.b_volver.grid_remove()
+        self._construir_barra_url(centro).grid(row=0, column=1, sticky="ew")
         self._construir_acentos(head).grid(row=0, column=2, padx=(0, 8))
         ico = icono("historial", 40, MUTED)
         self._ico_hist = ctk.CTkImage(ico, ico, size=(17, 17))
@@ -269,13 +301,6 @@ class VideraCatch(ctk.CTk):
                 "seguido y lo rompen: si una búsqueda o descarga empieza a fallar, tocá acá para "
                 "bajar la última versión.")
 
-        # Debajo, solo en la vista de descarga: volver a los resultados
-        self.fila_volver = ctk.CTkFrame(self, fg_color="transparent")
-        self.fila_volver.grid(row=1, column=0, sticky="ew", padx=28, pady=(14, 0))
-        self.b_volver = self._ghost(self.fila_volver, "←  Resultados", lambda: self._ir_a_pestaña("buscar"),
-                                    width=0, height=32, text_color=MUTED)
-        self.b_volver.grid(row=0, column=0, sticky="w")
-        self.fila_volver.grid_remove()
 
 
         self.b_cuenta = self._ghost(head, "Iniciar sesión", self._click_cuenta, height=40, width=0,
@@ -549,6 +574,7 @@ class VideraCatch(ctk.CTk):
         self.lista_audio.aplicar_acento()
         self._pintar_buscar()
         self._pintar_play_grande()
+        self._pintar_vista()
         if self._update and not getattr(self, "_bajando_update", False):
             self._pintar_nueva()
         self.sw_audio.configure(progress_color=tema.SEL)
@@ -567,21 +593,167 @@ class VideraCatch(ctk.CTk):
         self.e_buscar = self._entry(
             barra, "Buscá un video o una canción, o pegá un link…", height=40)
         self.e_buscar.grid(row=0, column=0, sticky="ew")
-        self.e_buscar.bind("<Return>", lambda _e: self._buscar_audio())
+        self.e_buscar.bind("<Return>", lambda _e: self._enter_buscar())
         self.e_buscar.bind("<KeyRelease>", self._al_escribir, add="+")
+        # Búsquedas recientes: aparecen al tocar el buscador y se filtran al escribir
+        self.e_buscar.bind("<Button-1>", lambda _e: self.after(10, self._mostrar_sugerencias), add="+")
+        self.e_buscar.bind("<FocusIn>", lambda _e: self.after(10, self._mostrar_sugerencias), add="+")
+        self.e_buscar.bind("<FocusOut>", lambda _e: self.after(200, self._quizas_ocultar_sug), add="+")
+        self.e_buscar.bind("<Down>", lambda _e: self._mover_sug(1), add="+")
+        self.e_buscar.bind("<Up>", lambda _e: self._mover_sug(-1), add="+")
+        self.e_buscar.bind("<Escape>", lambda _e: self._ocultar_sug(), add="+")
         self.e_buscar.bind("<<Paste>>", lambda _e: self.after(60, lambda: self._programar_busqueda(150)),
                            add="+")
         ico = icono("pegar", 40, TEXT)
         self._ico_pegar = ctk.CTkImage(ico, ico, size=(19, 19))
         self.b_pegar = self._ghost(barra, "", self._pegar, width=40, height=40, image=self._ico_pegar)
         self.b_pegar.grid(row=0, column=1, padx=(8, 0))
-        self.b_buscar = ctk.CTkButton(barra, text="Buscar", command=self._buscar_audio, font=self.f_btn_tab,
+        self.b_buscar = ctk.CTkButton(barra, text="Buscar", command=lambda: self._buscar_audio(True),
+                                      font=self.f_btn_tab,
                                       width=100, height=40, corner_radius=10, compound="left")
         self.b_buscar.grid(row=0, column=2, padx=(8, 0))
         self._pintar_buscar()
         # Link del video que se está editando (interno: lo llena el resultado elegido)
         self.e_url = ctk.CTkEntry(barra)
         return barra
+
+    # ── Búsquedas recientes ──
+
+    MAX_BUSQUEDAS = 30
+
+    def _recordar_busqueda(self, texto):
+        texto = " ".join((texto or "").split())
+        if len(texto) < 2:
+            return
+        self._busquedas = [texto] + [b for b in self._busquedas if b.lower() != texto.lower()]
+        del self._busquedas[self.MAX_BUSQUEDAS:]
+        self._guardar()
+
+    def _quitar_busqueda(self, texto):
+        self._busquedas = [b for b in self._busquedas if b != texto]
+        self._guardar()
+        self._foco_buscador()
+        self._mostrar_sugerencias()
+
+    def _borrar_busquedas(self):
+        self._busquedas = []
+        self._guardar()
+        self._ocultar_sug()
+        self._foco_buscador()
+
+    def _foco_buscador(self):
+        try:
+            self.e_buscar._entry.focus_force()
+        except (AttributeError, tk.TclError):
+            self.e_buscar.focus_set()
+
+    def _buscador_con_foco(self):
+        foco = self.focus_get()
+        return foco is not None and str(foco).startswith(str(self.e_buscar))
+
+    def _mostrar_sugerencias(self):
+        """Desplegable debajo del buscador con las búsquedas recientes que coinciden con lo escrito."""
+        if self.descargando or not self._buscador_con_foco():
+            return
+        texto = self.e_buscar.get().strip().lower()
+        items = [b for b in self._busquedas if not texto or (texto in b.lower() and b.lower() != texto)][:8]
+        if not items:
+            self._ocultar_sug()
+            return
+        if self._sug is None:
+            v = tk.Toplevel(self)
+            v.withdraw()
+            v.overrideredirect(True)
+            v.attributes("-topmost", True)
+            v.configure(bg=BORDER)
+            v.cont = ctk.CTkFrame(v, fg_color=SURFACE, corner_radius=0)
+            v.cont.pack(padx=1, pady=1, fill="both", expand=True)
+            v.cont.grid_columnconfigure(0, weight=1)
+            self._sug = v
+            self._sug_mover = self.bind("<Configure>", lambda e: self._ocultar_sug() if e.widget is self else None,
+                                        add="+")
+        v = self._sug
+        for w in v.cont.winfo_children():
+            w.destroy()
+        cab = ctk.CTkFrame(v.cont, fg_color="transparent")
+        cab.grid(row=0, column=0, sticky="ew", padx=(14, 8), pady=(8, 2))
+        cab.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(cab, text="Búsquedas recientes", font=self.f_small, text_color=FAINT, anchor="w",
+                     height=20).grid(row=0, column=0, sticky="w")
+        self._link(cab, "Borrar todo", self._borrar_busquedas).grid(row=0, column=1, sticky="e")
+        ico = icono("historial", 32, MUTED)
+        self._ico_sug = ctk.CTkImage(ico, ico, size=(15, 15))
+        self._sug_filas = []
+        for i, b in enumerate(items):
+            fila = ctk.CTkFrame(v.cont, fg_color="transparent", corner_radius=8, height=34)
+            fila.grid(row=i + 1, column=0, sticky="ew", padx=6, pady=(0, 2 if i < len(items) - 1 else 6))
+            fila.grid_columnconfigure(1, weight=1)
+            ctk.CTkLabel(fila, text="", image=self._ico_sug, width=18).grid(row=0, column=0, padx=(10, 8), pady=6)
+            etiqueta = b if len(b) <= 90 else b[:89] + "…"
+            ctk.CTkLabel(fila, text=etiqueta, font=self.f_body, text_color=TEXT, anchor="w", height=22).grid(
+                row=0, column=1, sticky="w")
+            x = ctk.CTkButton(fila, text="✕", width=26, height=26, corner_radius=6, font=self.f_small,
+                              fg_color="transparent", hover_color=CONTROL_HOVER, text_color=FAINT,
+                              command=lambda t=b: self._quitar_busqueda(t))
+            x.grid(row=0, column=2, padx=(4, 6))
+            Tooltip(x, "Quitar de las búsquedas recientes")
+            for w in [fila] + [c for c in fila.winfo_children() if c is not x]:
+                w.bind("<Button-1>", lambda _e, t=b: self._elegir_sug(t), add="+")
+                w.bind("<Enter>", lambda _e, k=i: self._marcar_sug(k), add="+")
+                w.configure(cursor="hand2")
+            self._sug_filas.append((b, fila))
+        self._sug_sel = -1
+        e = self.e_buscar
+        v.update_idletasks()
+        ancho = e.winfo_width()
+        v.geometry(f"{ancho}x{v.winfo_reqheight()}+{e.winfo_rootx()}+{e.winfo_rooty() + e.winfo_height() + 4}")
+        v.deiconify()
+
+    def _marcar_sug(self, k):
+        self._sug_sel = k
+        for i, (_t, fila) in enumerate(self._sug_filas):
+            fila.configure(fg_color=CONTROL if i == k else "transparent")
+
+    def _mover_sug(self, paso):
+        if self._sug is None:
+            self._mostrar_sugerencias()
+            return "break"
+        if self._sug_filas:
+            n = len(self._sug_filas)
+            k = self._sug_sel + paso
+            self._marcar_sug(-1 if k < 0 or k >= n else k)
+        return "break"
+
+    def _elegir_sug(self, texto):
+        self._ocultar_sug()
+        self.e_buscar.delete(0, "end")
+        self.e_buscar.insert(0, texto)
+        self._ultima_consulta = ""                 # buscar aunque sea lo último que se buscó
+        self._buscar_audio(True)
+
+    def _enter_buscar(self):
+        if self._sug is not None and 0 <= self._sug_sel < len(self._sug_filas):
+            self._elegir_sug(self._sug_filas[self._sug_sel][0])
+        else:
+            self._buscar_audio(True)
+
+    def _quizas_ocultar_sug(self):
+        if self._sug is None:
+            return
+        foco = self.focus_get()
+        if foco is not None and (str(foco).startswith(str(self.e_buscar)) or str(foco).startswith(str(self._sug))):
+            return
+        self._ocultar_sug()
+
+    def _ocultar_sug(self):
+        v, self._sug = self._sug, None
+        self._sug_filas, self._sug_sel = [], -1
+        if v is not None:
+            try:
+                self.unbind("<Configure>", self._sug_mover)
+            except tk.TclError:
+                pass
+            v.destroy()
 
     def _pintar_buscar(self):
         txt = tema.TEXTO_SOBRE_ACENTO
@@ -605,7 +777,8 @@ class VideraCatch(ctk.CTk):
         self.marco_pantalla.grid_columnconfigure(0, weight=1)
         self.marco_pantalla.grid_rowconfigure(0, weight=1)
         self.pantalla = Pantalla(self.marco_pantalla, al_click=self._play_pausa, fondo=BG, radio=0,
-                                 al_mover_encuadre=self._al_mover_encuadre)
+                                 al_mover_encuadre=self._al_mover_encuadre,
+                                 al_soltar_encuadre=self._al_soltar_encuadre)
         self.pantalla.grid(row=0, column=0, sticky="nsew")
         self.pantalla.mensaje("Buscá un video arriba y tocá «Descargar»")
 
@@ -634,12 +807,22 @@ class VideraCatch(ctk.CTk):
                                    border_color=BORDER)
         self.editor.grid_columnconfigure(0, weight=1)
 
+        # Arriba, en secciones con título: Recorte · Encuadre · Calidad de vista
+        secc = ctk.CTkFrame(self.editor, fg_color="transparent")
+        secc.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 0))
+        _, recorte = self._seccion_ed(secc, 0, "Recorte", divisor=False)
+        self.sec_enc, encuadre = self._seccion_ed(secc, 1, "Encuadre")
+        self.sec_vista, vista = self._seccion_ed(secc, 2, "Calidad de vista")
+
+        # Abajo, sobre la línea de tiempo: dónde está el cabezal y el zoom
         ctrl = ctk.CTkFrame(self.editor, fg_color="transparent")
-        ctrl.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 0))
-        ctrl.grid_columnconfigure(1, weight=1)
+        ctrl.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 0))
+        ctrl.grid_columnconfigure(2, weight=1)
+        tk.Frame(ctrl, height=1, bg=BORDER, bd=0, highlightthickness=0).grid(
+            row=0, column=0, columnspan=4, sticky="ew", pady=(10, 8))
         self.l_tiempo = ctk.CTkLabel(ctrl, text="0:00.0", font=self.f_time, text_color=TEXT,
                                      width=62, anchor="w")
-        self.l_tiempo.grid(row=0, column=0, padx=(2, 8))
+        self.l_tiempo.grid(row=1, column=1, padx=(2, 8))
         # Pestaña Audio: botón para escuchar la selección (en Video se reproduce desde la pantalla)
         tam = round(30 * ctk.ScalingTracker.get_widget_scaling(ctrl))
         self.b_play_audio = tk.Canvas(ctrl, width=tam, height=tam, bg=SURFACE, highlightthickness=0, bd=0,
@@ -650,7 +833,7 @@ class VideraCatch(ctk.CTk):
         # Zoom de la línea de tiempo: − · nivel (clic = ver todo) · +
         zoom = ctk.CTkFrame(ctrl, fg_color=SURFACE, border_width=1, border_color=CONTROL_BORDER,
                             corner_radius=8, height=30)
-        zoom.grid(row=0, column=1, sticky="e", padx=(0, 8))
+        zoom.grid(row=1, column=3, sticky="e")
         kw = dict(width=24, height=24, corner_radius=5, fg_color=CONTROL, hover_color=CONTROL_HOVER,
                   text_color=TEXT, font=self.f_btn_tab)
         ctk.CTkButton(zoom, text="−", command=lambda: self.linea.acercar(1 / 1.6), **kw).grid(
@@ -663,38 +846,144 @@ class VideraCatch(ctk.CTk):
             row=0, column=2, padx=(0, 3), pady=3)
 
         # Inicio y fin: cada uno es un solo bloque con el botón de marcar y el tiempo editable
-        self.e_inicio = self._marca(ctrl, "[  Inicio", self._marcar_inicio, "0:00", boton_primero=True)
+        self.e_inicio = self._marca(recorte, "[  Inicio", self._marcar_inicio, "0:00", boton_primero=True)
         self.e_inicio.bloque.grid(row=0, column=2)
-        ctk.CTkLabel(ctrl, text="→", font=self.f_label, text_color=FAINT).grid(row=0, column=3, padx=5)
-        self.e_fin = self._marca(ctrl, "Fin  ]", self._marcar_fin, "fin", boton_primero=False)
+        ctk.CTkLabel(recorte, text="→", font=self.f_label, text_color=FAINT).grid(row=0, column=3, padx=5)
+        self.e_fin = self._marca(recorte, "Fin  ]", self._marcar_fin, "fin", boton_primero=False)
         self.e_fin.bloque.grid(row=0, column=4)
         for e, cual in ((self.e_inicio, "ini"), (self.e_fin, "fin")):
             e.bind("<Return>", lambda _e, c=cual: self._entradas_a_linea(c))
             e.bind("<FocusOut>", lambda _e, c=cual: self._entradas_a_linea(c))
 
         # Duración: se puede escribir y fijar; fijada, la selección se desplaza sin cambiar de largo
-        self.e_dur = self._marca(ctrl, "Fijar", self._alternar_fija, "duración", boton_primero=False)
+        self.e_dur = self._marca(recorte, "Fijar", self._alternar_fija, "duración", boton_primero=False)
         self.e_dur.bloque.grid(row=0, column=5, padx=(8, 0))
         self.e_dur.bind("<Return>", lambda _e: self._duracion_a_linea())
         self.e_dur.bind("<FocusOut>", lambda _e: self._duracion_a_linea())
 
         # Encuadre: recortar la imagen a otra relación (por ejemplo vertical para el teléfono)
         # Siempre arranca en «Original»: el encuadre se elige para cada video
-        self.m_encuadre = self._menu(ctrl, list(ytdlp.ENCUADRES), "Original", self._cambiar_encuadre,
+        self.m_encuadre = self._menu(encuadre, list(ytdlp.ENCUADRES), "Original", self._cambiar_encuadre,
                                      alto=30, ancho=132, fuente=self.f_label)
-        self.m_encuadre.marco.grid(row=0, column=6, padx=(8, 0))
+        self.m_encuadre.marco.grid(row=0, column=0)
+
+        # Seguimiento: el encuadre acompaña algo del video (solo con un encuadre elegido)
+        # Va en la fila de la línea de tiempo, entre el tiempo y el zoom
+        self.fila_seg = ctk.CTkFrame(ctrl, fg_color="transparent")
+        ico = icono("objetivo", 32, TEXT)
+        self._ico_seguir = ctk.CTkImage(ico, ico, size=(14, 14))
+        kw = dict(height=28, width=0, corner_radius=8, font=self.f_label)
+        self.b_seguir = self._ghost(self.fila_seg, "Seguir algo", self._seguir_algo, image=self._ico_seguir,
+                                    compound="left", **kw)
+        self.b_seguir.grid(row=0, column=0, padx=(0, 6))
+        self.b_punto = self._ghost(self.fila_seg, "+ Punto", self._poner_punto, **kw)
+        self.b_punto.grid(row=0, column=1, padx=(0, 6))
+        self.b_quitar = self._ghost(self.fila_seg, "− Punto", self._quitar_punto, **kw)
+        self.b_quitar.grid(row=0, column=2, padx=(0, 6))
+        self.b_borrar = self._ghost(self.fila_seg, "Borrar", self._borrar_seguimiento, **kw)
+        self.b_borrar.grid(row=0, column=3)
+        self.l_seg = ctk.CTkLabel(self.fila_seg, text="", font=self.f_small, text_color=MUTED, anchor="e")
+        self.l_seg.grid(row=0, column=4, sticky="w", padx=(10, 2))
+        self.b_parada = self._ghost(self.fila_seg, "", self._marcar_en_parada, **kw)
+        Tooltip(self.b_parada, "Lleva el cabezal a donde se detuvo el seguimiento para que marques "
+                               "de nuevo ahí (por ejemplo, a la persona en la toma nueva). Lo que ya "
+                               "estaba seguido se mantiene.")
+        Tooltip(self.b_seguir, "Marcá algo en el video (una persona, un auto, una pelota…) y el encuadre lo "
+                               "sigue solo durante la selección. Se detiene si cambia el plano o si lo pierde "
+                               "de vista: ahí podés marcarlo de nuevo.")
+        Tooltip(self.b_punto, "Guarda dónde está el encuadre en este momento. Con varios puntos, el encuadre "
+                              "viaja suave de uno a otro. Si ya hay un seguimiento, mover el encuadre a mano "
+                              "también agrega un punto (sirve para corregirlo).")
+        Tooltip(self.b_quitar, "Quita el punto puesto a mano más cercano al cabezal.")
+        Tooltip(self.b_borrar, "Borra el seguimiento y los puntos: el encuadre vuelve a quedar quieto.")
 
         self.linea = LineaDeTiempo(self.editor, self._al_cambiar_rango, self._al_mover_cabezal)
         self.linea.al_zoom = lambda z: self.b_zoom.configure(
             text=f"{z:.0f}×" if z >= 9.5 else f"{z:.1f}×".replace(".0×", "×"),
             text_color=tema.SEL if z > 1.001 else MUTED)
-        self.linea.grid(row=1, column=0, sticky="ew", padx=8, pady=(8, 10))
+        self.linea.grid(row=3, column=0, sticky="ew", padx=8, pady=(6, 10))
         # «Reintentar» encima de la onda, solo cuando no se pudo cargar
         ico = icono("actualizar", 32, TEXT)
         self._ico_onda = ctk.CTkImage(ico, ico, size=(14, 14))
         self.b_onda = self._ghost(self.linea, "Reintentar cargar la onda", self._recargar_onda, height=28,
                                   width=0, image=self._ico_onda, compound="left", font=self.f_small,
                                   corner_radius=8)
+
+        self.m_vista_ed = self._menu(vista, list(ytdlp.VISTAS), self.calidad_vista, self._elegir_vista,
+                                     alto=30, ancho=86, fuente=self.f_label)
+        self.m_vista_ed.marco.grid(row=0, column=0)
+        Tooltip(self.m_vista_ed.marco, "Calidad para ver y editar (la copia del editor). La del archivo "
+                                       "final se elige en el panel de la derecha.")
+
+        # Editor abriéndose: primero una barra de carga (baja la copia para editar o el audio)
+        self.carga_ed = ctk.CTkFrame(col, fg_color=SURFACE, corner_radius=14, border_width=1,
+                                     border_color=BORDER)
+        self.carga_ed.grid_columnconfigure(0, weight=1)
+        self.carga_ed.grid_rowconfigure((0, 2), weight=1)
+        caja = ctk.CTkFrame(self.carga_ed, fg_color="transparent")
+        caja.grid(row=1, column=0)
+        self.l_carga_ico = ctk.CTkLabel(caja, text="")
+        self.l_carga_ico.grid(row=0, column=0, pady=(0, 10))
+        self.l_carga = ctk.CTkLabel(caja, text="Preparando el editor", font=self.f_video, text_color=TEXT)
+        self.l_carga.grid(row=1, column=0)
+        self.l_carga_sub = ctk.CTkLabel(caja, text="", font=self.f_label, text_color=MUTED, wraplength=440)
+        self.l_carga_sub.grid(row=2, column=0, pady=(2, 16))
+        self.p_carga = ctk.CTkProgressBar(caja, width=420, height=6, corner_radius=3, fg_color=BORDER,
+                                          progress_color=tema.SEL)
+        self.p_carga.set(0)
+        self.p_carga.grid(row=3, column=0)
+        self.l_carga_pct = ctk.CTkLabel(caja, text="", font=self.f_small, text_color=MUTED)
+        self.l_carga_pct.grid(row=4, column=0, pady=(6, 14))
+        bots = ctk.CTkFrame(caja, fg_color="transparent")
+        bots.grid(row=5, column=0)
+        self.b_carga_reint = self._ghost(bots, "Reintentar", self._reintentar_editor, width=0, height=32)
+        self.b_carga_volver = self._ghost(bots, "Volver a la vista previa", lambda: self._activar_edicion(False),
+                                          width=0, height=32, text_color=MUTED)
+        self.b_carga_volver.grid(row=0, column=1)
+
+        # Vista previa: el video se mira desde internet (sin bajar nada) y se descarga entero.
+        # «Editar» abre el editor (corte, encuadre, seguimiento) y recién ahí se prepara la copia
+        self.barra_vista = ctk.CTkFrame(col, fg_color=SURFACE, corner_radius=14, border_width=1,
+                                        border_color=BORDER)
+        self.barra_vista.grid_columnconfigure(1, weight=1)
+        self.l_vista_t = ctk.CTkLabel(self.barra_vista, text="0:00", font=self.f_time, text_color=TEXT,
+                                      width=52, anchor="w")
+        self.l_vista_t.grid(row=0, column=0, padx=(18, 6), pady=14)
+        self.s_vista = ctk.CTkSlider(self.barra_vista, from_=0, to=1, command=self._mover_vista, height=16,
+                                     fg_color=CONTROL)
+        self.s_vista.set(0)
+        self.s_vista.grid(row=0, column=1, sticky="ew")
+        self.s_vista.bind("<ButtonRelease-1>", lambda _e: self._soltar_vista())
+        self.l_vista_dur = ctk.CTkLabel(self.barra_vista, text="0:00", font=self.f_time, text_color=MUTED,
+                                        width=52, anchor="e")
+        self.l_vista_dur.grid(row=0, column=2, padx=(6, 12))
+        self.m_vista = self._menu(self.barra_vista, list(ytdlp.VISTAS), self.calidad_vista, self._elegir_vista,
+                                  alto=36, ancho=92, fuente=self.f_label)
+        self.m_vista.marco.grid(row=0, column=3, padx=(0, 8))
+        Tooltip(self.m_vista.marco, "Calidad para ver el video acá (no cambia la del archivo que se descarga). "
+                                    "En el editor también es la calidad de la copia para editar.")
+        self.b_editar = ctk.CTkButton(self.barra_vista, text="Editar", compound="left", height=36, width=0,
+                                      corner_radius=10, font=self.f_btn_tab,
+                                      command=self._pedir_calidad_editor)
+        self.b_editar.grid(row=0, column=4, padx=(0, 14))
+        Tooltip(self.b_editar, "Abre el editor: recortar un tramo y, en video, cambiar el encuadre (vertical, "
+                               "cuadrado…) y seguir a alguien. Desde el editor también se descarga.")
+
+    def _seccion_ed(self, parent, col, titulo, divisor=True):
+        """Sección de la barra del editor: título chico arriba y los controles abajo, separada
+        de la anterior por una línea vertical. Devuelve (marco, cuerpo)."""
+        marco = ctk.CTkFrame(parent, fg_color="transparent")
+        marco.grid(row=0, column=col, sticky="nsw")
+        c = 0
+        if divisor:
+            tk.Frame(marco, width=1, bg=BORDER, bd=0, highlightthickness=0).grid(
+                row=0, column=0, rowspan=2, sticky="ns", padx=14)
+            c = 1
+        ctk.CTkLabel(marco, text=titulo.upper(), font=self.f_caps, text_color=FAINT, anchor="w",
+                     height=14).grid(row=0, column=c, sticky="w", pady=(0, 4))
+        cuerpo = ctk.CTkFrame(marco, fg_color="transparent")
+        cuerpo.grid(row=1, column=c, sticky="w")
+        return marco, cuerpo
 
     def _marca(self, parent, texto, comando, placeholder, boton_primero):
         """Bloque con borde: botón «Marcar» + tiempo editable, separados por una línea."""
@@ -1005,11 +1294,13 @@ class VideraCatch(ctk.CTk):
                 resolucion = calidad
             encuadre = self.m_encuadre.get().split(" · ")[0]
             L = self.linea
-            datos = [("Formato", formato), ("Resolución", resolucion), ("Encuadre", encuadre),
+            titulo_enc = "Seguimiento" if ratio and self.recorrido else "Encuadre"
+            datos = [("Formato", formato), ("Resolución", resolucion), (titulo_enc, encuadre),
                      ("Duración", fmt_preciso(max(0, L.fin - L.ini)) if self.duracion else "—")]
         for (t, v), (titulo, valor) in zip(self.l_resultado, datos):
             t.configure(text=titulo)
             v.configure(text=valor)
+        self._mostrar_fila_seg()
 
     def _ratio(self):
         """Relación del encuadre elegido, o None (original o solo audio)."""
@@ -1019,11 +1310,655 @@ class VideraCatch(ctk.CTk):
 
     def _cambiar_encuadre(self, _valor=None):
         self.pantalla.set_encuadre(self._ratio())
+        if ytdlp.ENCUADRES.get(self.m_encuadre.get()) is None:
+            self._olvidar_seguimiento()
+        else:
+            self._aplicar_recorrido(self.linea.cabezal)
         self._actualizar_seleccion()
 
     def _al_mover_encuadre(self, rect):
         self.enc_rect = rect
         self._actualizar_resultado()
+
+    # ── Vista previa / modo editor (pestaña Video) ────────────────────────
+
+    def _editor_listo(self):
+        """El editor tiene lo que necesita: la copia para editar (video) o el audio bajado (audio)."""
+        if self.modo == "audio":
+            return bool(self.pista and self.audio_path and self._audio_url == self.pista["url"])
+        return bool(self.preview_path and self.preview_url and self.preview_url == self._clave_copia())
+
+    def _vista_actual(self):
+        """La calidad para ver que se usa con este video (la elegida o la más cercana que tenga)."""
+        return ytdlp.vista_para(self._vistas, self.calidad_vista)
+
+    def _clave_copia(self):
+        return (self._info_url, int(self._vista_actual()[:-1]))
+
+    def _pintar_menus_vista(self):
+        actual = self._vista_actual()
+        for m in (self.m_vista, self.m_vista_ed):
+            m.configure(values=list(self._vistas))
+            m.set(actual)
+        video = self.modo == "video"
+        for w in (self.m_vista.marco, self.sec_vista):
+            if video:
+                w.grid()
+            else:
+                w.grid_remove()
+
+    def _elegir_vista(self, valor):
+        """Otra calidad para ver: la vista previa sigue en esa calidad (si estaba sonando, sigue);
+        en el editor se baja la copia en esa calidad."""
+        if valor not in ytdlp.VISTAS:
+            return
+        self.calidad_vista = valor
+        self._guardar()
+        self._pintar_menus_vista()
+        if self.modo != "video" or not self.duracion:
+            return
+        sonaba = self.repro is not None
+        self._parar()
+        self._frame_url = self._streams.get(self._vista_actual()) or self._frame_url
+        if self.editando:
+            if not self._editor_listo():
+                self._cancelar_preview()
+                if self.preview_path:
+                    viejo = self.preview_path
+                    self.after(1500, lambda: _hilo(self._borrar, viejo))
+                self.preview_path = None
+                self._mostrar_editor_o_vista()
+                self._carga(0)
+                self._preparar_editor()
+            return
+        self._pedir_frame(self.linea.cabezal)
+        if sonaba:
+            self._play_pausa()
+
+    def _mostrar_editor_o_vista(self):
+        """Lado izquierdo: vista previa (video o portada + barra con «Editar»), el editor cargando
+        (barra de progreso) o el editor (video o portada + línea de tiempo)."""
+        if not hasattr(self, "barra_vista"):
+            return
+        if self.log.winfo_ismapped():
+            self._toggle_log()
+        audio = self.modo == "audio"
+        principal, otra = (self.zona_audio, self.zona_video) if audio else (self.zona_video, self.zona_audio)
+        otra.grid_remove()
+        if self.editando and not self._editor_listo():
+            for w in (principal, self.editor, self.barra_vista):
+                w.grid_remove()
+            self.carga_ed.grid(row=0, column=0, rowspan=2, sticky="nsew")
+        else:
+            self.carga_ed.grid_remove()
+            principal.grid(row=0, column=0, sticky="nsew")
+            if self.editando:
+                self.barra_vista.grid_remove()
+                self.editor.grid(row=1, column=0, sticky="ew", pady=(14, 0))
+            else:
+                self.editor.grid_remove()
+                self.barra_vista.grid(row=1, column=0, sticky="ew", pady=(14, 0))
+        if audio:
+            self._programar_escena()
+        self._pintar_ruta()
+        self._pintar_vista()
+        self._pintar_menus_vista()
+        self._mostrar_fila_seg()
+
+    def _pintar_ruta(self):
+        if self.editando:
+            self.b_volver.configure(text="←  Salir del editor")
+        else:
+            self.b_volver.configure(text="←  Resultados")
+
+    def _volver(self):
+        if self.editando:
+            self._activar_edicion(False)
+        else:
+            self._ir_a_pestaña("buscar")
+
+    def _carga(self, pct=None, texto=None, error=None):
+        """Pantalla de carga del editor: avance o error (con «Reintentar»)."""
+        audio = self.modo == "audio"
+        titulo = (self.pista or {}).get("titulo", "") if audio else self.l_titulo.cget("text")
+        self.l_carga_sub.configure(text=titulo if len(titulo) <= 110 else titulo[:109] + "…")
+        ico = icono("editar", 64, ERR if error else tema.SEL)
+        self._ico_carga = ctk.CTkImage(ico, ico, size=(30, 30))
+        self.l_carga_ico.configure(image=self._ico_carga)
+        if error:
+            self.l_carga.configure(text="No se pudo preparar el editor")
+            self.l_carga_pct.configure(text=error, text_color=ERR)
+            self.p_carga.set(0)
+            self.b_carga_reint.grid(row=0, column=0, padx=(0, 8))
+            return
+        self.l_carga.configure(text="Preparando el editor")
+        self.b_carga_reint.grid_remove()
+        if pct is not None:
+            self.p_carga.set(max(0.0, min(1.0, pct / 100)))
+        que = ("Bajando el audio para dibujar su onda" if audio
+               else f"Bajando una copia en {self._vista_actual()} para editar")
+        self.l_carga_pct.configure(text=texto or (f"{que}  ·  {pct:.0f} %" if pct else f"{que}…"),
+                                   text_color=MUTED)
+
+    def _reintentar_editor(self):
+        if not self.editando:
+            return
+        self._carga(0)
+        if self.modo == "audio":
+            if self.pista:
+                self._audio_url = None
+                self._reintento_onda = None
+                self._cargar_audio(self.pista["url"])
+        else:
+            self.preview_url = None
+            self._preparar_editor()
+
+    def _pintar_vista(self):
+        if not hasattr(self, "barra_vista"):
+            return
+        hay = (bool(self.pista) if self.modo == "audio" else bool(self.duracion)) and not self.descargando
+        # Apagado (mientras carga o descarga) se ve gris parejo, no el acento con el texto gris encima
+        txt = tema.TEXTO_SOBRE_ACENTO if hay else FAINT
+        ico = icono("editar", 36, txt)
+        self._ico_editar = ctk.CTkImage(ico, ico, size=(15, 15))
+        self.p_carga.configure(progress_color=tema.SEL)
+        self.b_editar.configure(image=self._ico_editar, fg_color=tema.SEL if hay else CONTROL,
+                                hover_color=tema.SEL_HOVER, text_color=txt, text_color_disabled=FAINT,
+                                state="normal" if hay else "disabled")
+        color = tema.SEL if self.duracion else CONTROL_BORDER
+        self.s_vista.configure(button_color=color, button_hover_color=tema.SEL_HOVER if self.duracion else color,
+                               progress_color=color, to=max(1.0, self.duracion or 1.0),
+                               state="normal" if self.duracion else "disabled")
+        self.l_vista_dur.configure(text=fmt_tiempo(self.duracion) if self.duracion else "0:00")
+        self._pintar_pos_vista(self.linea.cabezal if self.duracion else 0.0)
+
+    def _pintar_pos_vista(self, t):
+        if self.editando or not hasattr(self, "s_vista"):
+            return
+        self.l_vista_t.configure(text=fmt_tiempo(t))
+        if not self._arrastrando_vista:
+            self.s_vista.set(t)
+
+    def _mover_vista(self, t):
+        """Barra de la vista previa: lleva el video a ese momento (muestra el cuadro)."""
+        if not self.duracion:
+            return
+        self._arrastrando_vista = True
+        self._pausar_para_adelantar()
+        self.linea.set_cabezal(t)
+        self.l_vista_t.configure(text=fmt_tiempo(t))
+        self._pedir_frame(t)
+
+    NOTAS_VISTA = {"1080p": "Full HD · más nítido, tarda más", "720p": "HD · recomendado",
+                   "480p": "Más liviano", "360p": "El más rápido"}
+
+    def _pedir_calidad_editor(self):
+        """«Editar» en un video: antes de entrar pregunta en qué calidad bajar la copia para editar."""
+        if self._menu_ed is not None:
+            self._cerrar_menu_ed()
+            return
+        if self.modo == "audio" or self.descargando or not self.duracion:
+            self._activar_edicion(True)
+            return
+        s = _escala_ui(self)
+        v = tk.Toplevel(self)
+        v.withdraw()
+        v.overrideredirect(True)
+        v.attributes("-topmost", True)
+        v.configure(bg=BORDER)
+        self._menu_ed = v
+        cont = ctk.CTkFrame(v, fg_color=SURFACE, corner_radius=0)
+        cont.pack(padx=1, pady=1, fill="both", expand=True)
+        cont.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(cont, text="¿En qué calidad querés editar?", font=self.f_btn_tab, text_color=TEXT,
+                     anchor="w").grid(row=0, column=0, sticky="w", padx=14, pady=(12, 0))
+        ctk.CTkLabel(cont, text="Se baja una copia para editar en esta calidad.\n"
+                                "El archivo final se elige a la derecha.", font=self.f_small, text_color=MUTED, anchor="w",
+                     justify="left").grid(row=1, column=0, sticky="w", padx=14, pady=(2, 8))
+        actual = self._vista_actual()
+        for i, q in enumerate(self._vistas):
+            elegida = q == actual
+            b = ctk.CTkButton(cont, text=f"{q}      {self.NOTAS_VISTA.get(q, '')}", anchor="w", height=34,
+                              width=280, corner_radius=8, font=self.f_label,
+                              fg_color=tema.SEL_SUAVE if elegida else "transparent",
+                              hover_color=CONTROL_HOVER, text_color=TEXT, border_width=1 if elegida else 0,
+                              border_color=tema.SEL, command=lambda q=q: self._editar_en(q))
+            b.grid(row=2 + i, column=0, sticky="ew", padx=8, pady=(0, 4))
+        ctk.CTkFrame(cont, fg_color="transparent", height=4).grid(row=2 + len(self._vistas), column=0)
+        v.update_idletasks()
+        e = self.b_editar
+        x = max(self.winfo_rootx() + 8, e.winfo_rootx() + e.winfo_width() - v.winfo_reqwidth())
+        y = e.winfo_rooty() - v.winfo_reqheight() - round(6 * s)
+        v.geometry(f"+{x}+{y}")
+        v.deiconify()
+        v.bind("<Escape>", lambda _e: self._cerrar_menu_ed())
+        v.bind("<FocusOut>", lambda _e: self.after(120, self._quizas_cerrar_menu_ed))
+        self._med_mover = self.bind("<Configure>", lambda ev: self._cerrar_menu_ed() if ev.widget is self else None,
+                                    add="+")
+        self._med_clic = None
+        self.after(150, self._vigilar_clics_menu_ed)
+        v.focus_force()
+
+    def _vigilar_clics_menu_ed(self):
+        if self._menu_ed is not None and self._med_clic is None:
+            self._med_clic = self.bind("<Button-1>", lambda _e: self._cerrar_menu_ed(), add="+")
+
+    def _quizas_cerrar_menu_ed(self):
+        v = self._menu_ed
+        foco = self.focus_get()
+        if v is not None and not (foco is not None and str(foco).startswith(str(v))):
+            self._cerrar_menu_ed()
+
+    def _cerrar_menu_ed(self):
+        v, self._menu_ed = self._menu_ed, None
+        if v is None:
+            return
+        for sec, fid in (("<Configure>", self._med_mover), ("<Button-1>", self._med_clic)):
+            if fid:
+                try:
+                    self.unbind(sec, fid)
+                except tk.TclError:
+                    pass
+        v.destroy()
+
+    def _editar_en(self, calidad):
+        self._cerrar_menu_ed()
+        if calidad in ytdlp.VISTAS and calidad != self.calidad_vista:
+            self.calidad_vista = calidad
+            self._guardar()
+            self._frame_url = self._streams.get(self._vista_actual()) or self._frame_url
+            self._pintar_menus_vista()
+        self._activar_edicion(True)
+
+    def _soltar_vista(self):
+        self._arrastrando_vista = False
+        self._seguir_reproduciendo()
+
+    def _pausar_para_adelantar(self):
+        """Mientras se adelanta (clic o arrastre) la reproducción se corta; al soltar sigue desde ahí."""
+        if self.repro:
+            self._reanudar = True
+            self._parar()
+
+    def _seguir_reproduciendo(self):
+        if self._reanudar:
+            self._reanudar = False
+            if not self.repro and not self.descargando:
+                self._play_pausa()
+
+    def _activar_edicion(self, activar):
+        if activar == self.editando or self.descargando:
+            return
+        if activar and not (self.pista if self.modo == "audio" else self.duracion):
+            return
+        self._parar()
+        self._cancelar_eleccion()
+        self.editando = activar
+        if not activar:
+            # De vuelta en la vista previa se descarga entero, tal cual
+            self._olvidar_seguimiento()
+            if ytdlp.ENCUADRES.get(self.m_encuadre.get()) is not None:
+                self.m_encuadre.set("Original")
+                self._cambiar_encuadre()
+            if self.duracion:
+                self.linea.fija = None
+                self._pintar_fija()
+                self.linea.set_rango(0.0, self.duracion)
+                self._linea_a_entradas()
+        self._mostrar_editor_o_vista()
+        if activar:
+            self._preparar_edicion()
+        self._actualizar_seleccion()
+
+    def _preparar_edicion(self):
+        """Al abrir el editor: si ya está lo necesario se muestra; si no, se baja (con barra)."""
+        if self._editor_listo():
+            if self.modo == "video":
+                self._pedir_frame(self.linea.cabezal)
+            return
+        self._carga(0)
+        if self.modo == "audio":
+            self._reintento_onda = None
+            if self._leyendo_pista != self.pista["url"]:      # si no, arranca al llegar la info
+                self._cargar_audio(self.pista["url"])
+        else:
+            self._preparar_editor()
+
+    # ── Seguimiento: el encuadre sigue algo del video ─────────────────────
+
+    def _mostrar_fila_seg(self):
+        if not hasattr(self, "fila_seg"):
+            return
+        ver = self.modo == "video" and self.editando and bool(self._ratio()) and bool(self.duracion)
+        if ver and not self.fila_seg.winfo_manager():
+            self.fila_seg.grid(row=1, column=2, padx=8)
+        elif not ver and self.fila_seg.winfo_manager():
+            self.fila_seg.grid_remove()
+            self._cancelar_eleccion()
+        self._pintar_fila_seg()
+        self._pintar_seg_linea()
+
+    def _pintar_fila_seg(self):
+        if not hasattr(self, "fila_seg"):
+            return
+        siguiendo = self._siguiendo is not None
+        eligiendo = self.pantalla.eligiendo
+        listo = bool(self.preview_path) and not self.descargando
+        libre = "normal" if listo and not siguiendo and not eligiendo else "disabled"
+        self._config(self.b_seguir, text="Cancelar" if siguiendo or eligiendo else "Seguir algo",
+                     state="normal" if listo or siguiendo or eligiendo else "disabled")
+        self._config(self.b_punto, state=libre)
+        self._config(self.b_quitar, state=libre if self.recorrido.manuales() else "disabled")
+        self._config(self.b_borrar, state=libre if self.recorrido else "disabled")
+        if self._seg_paradas and not siguiendo and not eligiendo:
+            self._config(self.b_parada, text=f"Marcar en {fmt_preciso(self._seg_paradas[0][1])}  →",
+                         state=libre)
+            if not self.b_parada.winfo_manager():
+                self.b_parada.grid(row=0, column=5, padx=(8, 0))
+        elif self.b_parada.winfo_manager():
+            self.b_parada.grid_remove()
+        if eligiendo:
+            self._config(self.l_seg, text="Marcá en el video lo que querés seguir", text_color=TEXT)
+        elif not siguiendo:
+            self._config(self.l_seg, text=self._seg_info or self._resumen_seg(), text_color=MUTED)
+
+    def _config(self, widget, **kw):
+        """configure() solo si algo cambió: los botones de CustomTkinter se redibujan enteros
+        en cada configure y, llamado seguido (p. ej. al arrastrar), se ven parpadear."""
+        previo = getattr(widget, "_vc_config", {})
+        if any(previo.get(k) != v for k, v in kw.items()):
+            widget.configure(**kw)
+            widget._vc_config = {**previo, **kw}
+
+    def _resumen_seg(self):
+        if not self.preview_path:
+            return "Disponible cuando el editor esté listo"
+        if not self.recorrido:
+            return "El encuadre queda quieto"
+        partes = []
+        tramos = self.recorrido.tramos_automaticos()
+        if tramos:
+            partes.append("Sigue " + ", ".join(f"{fmt_tiempo(a)}–{fmt_tiempo(b)}" for a, b in tramos[:3])
+                          + ("…" if len(tramos) > 3 else ""))
+        n = len(self.recorrido.manuales())
+        if n:
+            partes.append(f"{n} punto{'s' if n != 1 else ''} a mano")
+        return "  ·  ".join(partes)
+
+    def _pintar_seg_linea(self):
+        if self.modo == "video" and self.recorrido and self._ratio():
+            marcas = (self.recorrido.tramos_automaticos(), self.recorrido.manuales())
+        else:
+            marcas = ([], [])
+        if marcas != self.linea._seg:
+            self.linea.set_seguimiento(*marcas)
+
+    def _aplicar_recorrido(self, t):
+        """Ubica el encuadre donde dice el recorrido en el segundo t."""
+        if not self.recorrido or self.modo != "video" or not self._ratio():
+            return
+        rect = self.pantalla.recorte()
+        if not rect:
+            return
+        nuevo = seguimiento.rect_en(self.recorrido, t, rect)
+        if nuevo != rect:
+            self.pantalla.set_rect(nuevo)
+            self.enc_rect = self.pantalla.recorte()
+
+    def _al_soltar_encuadre(self, rect):
+        """Con un recorrido hecho, acomodar el encuadre a mano lo corrige en ese momento."""
+        if self.recorrido and rect and self.modo == "video":
+            self._corregir_en(self.linea.cabezal, rect)
+
+    def _corregir_en(self, t, rect):
+        """Punto a mano en t con el encuadre `rect`. Si hay un seguimiento hecho, se vuelve a seguir
+        desde ahí (hacia los dos lados, hasta los puntos a mano vecinos): así la corrección no solo
+        arregla ese momento, también todo lo que venía torcido por culpa del tracker."""
+        previo = self.recorrido.centro(t)
+        antes = list(self.recorrido.puntos)
+        cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+        # Donde el encuadre ocupa todo (p. ej. el alto en 9:16) no dice nada: queda lo que se seguía
+        if previo and rect[3] >= 0.999:
+            cy = previo[1]
+        if previo and rect[2] >= 0.999:
+            cx = previo[0]
+        self.recorrido.poner_manual(t, cx, cy)
+        self._seg_info = f"Punto en {fmt_preciso(t)}"
+        tam = self._tamano_objeto(t)
+        if (tam and self.preview_path and not self.descargando and self._ratio()
+                and any(not p[3] for p in self.recorrido.puntos)):
+            L = self.linea
+            otros = [m for m in self.recorrido.manuales() if abs(m - t) > 0.05]
+            t_ini = max([min(L.ini, t)] + [m + 0.05 for m in otros if m < t])
+            t_fin = min([max(L.fin, t)] + [m - 0.05 for m in otros if m > t])
+            w, h = tam
+            caja = (min(max(cx - w / 2, 0.0), 1 - w), min(max(cy - h / 2, 0.0), 1 - h), w, h)
+            self._lanzar_seguimiento(caja, t, t_ini, t_fin, manual=(t, cx, cy, antes))
+        self._pintar_fila_seg()
+        self._pintar_seg_linea()
+        self._actualizar_resultado()
+
+    def _tamano_objeto(self, t):
+        """(ancho, alto) de lo seguido en el momento más cercano a t, o None."""
+        if not self._tamanos:
+            return None
+        return min(self._tamanos, key=lambda m: abs(m[0] - t))[1:]
+
+    def _seguir_algo(self):
+        if self._siguiendo is not None:                 # «Cancelar» mientras sigue
+            self._siguiendo.set()
+            self._siguiendo = None
+            self._seg_info = "Seguimiento cancelado"
+            self._pintar_fila_seg()
+            return
+        if self.pantalla.eligiendo:
+            self._cancelar_eleccion()
+            return
+        if not self.preview_path or self.descargando or not self._ratio():
+            return
+        self._parar()
+        self.pantalla.elegir_objetivo(self._objetivo_elegido)
+        self._pintar_fila_seg()
+
+    def _cancelar_eleccion(self):
+        if self.pantalla.eligiendo:
+            self.pantalla.cancelar_eleccion()
+            self._pintar_fila_seg()
+
+    def _objetivo_elegido(self, caja):
+        ruta = self.preview_path
+        if not ruta or not self._ratio() or self.descargando:
+            self._pintar_fila_seg()
+            return
+        L = self.linea
+        t = L.cabezal
+        self._lanzar_seguimiento(caja, t, min(L.ini, t), max(L.fin, t))
+
+    def _lanzar_seguimiento(self, caja, t, t_ini, t_fin, manual=None):
+        if self._siguiendo is not None:                 # una corrección nueva reemplaza la anterior
+            self._siguiendo.set()
+        cancelar = threading.Event()
+        self._siguiendo = cancelar
+        self._seg_info = ""
+        self._pintar_fila_seg()
+        self._config(self.l_seg, text="Ajustando desde la corrección…" if manual else "Siguiendo…",
+                     text_color=TEXT)
+        _hilo(self._hilo_seguir, cancelar, self.preview_path, t, caja, t_ini, t_fin, manual)
+
+    def _hilo_seguir(self, cancelar, ruta, t, caja, t_ini, t_fin, manual=None):
+        ultimo = [-1]
+
+        def progreso(f):
+            pct = int(f * 100)
+            if pct != ultimo[0]:
+                ultimo[0] = pct
+                self.cola.put(("llamar", self._progreso_seg, (cancelar, pct)))
+
+        try:
+            res, error = seguimiento.seguir(FFMPEG, ruta, t, caja, t_ini, t_fin, cancelado=cancelar,
+                                            progreso=progreso), None
+        except Exception as e:                          # noqa: BLE001 — se avisa en la fila
+            res, error = None, str(e) or e.__class__.__name__
+        self.cola.put(("llamar", self._fin_seguir, (cancelar, res, error, manual)))
+
+    def _progreso_seg(self, cancelar, pct):
+        if cancelar is self._siguiendo:
+            self._config(self.l_seg, text=f"Siguiendo…  {pct} %", text_color=TEXT)
+
+    def _fin_seguir(self, cancelar, res, error, manual=None):
+        if cancelar is not self._siguiendo:             # cancelado o de otro video
+            return
+        self._siguiendo = None
+        if error or not res:
+            self._seg_info = "No se pudo seguir: " + (error or "error desconocido")[:50]
+        else:
+            muestras = seguimiento.suavizar(res["muestras"], res["fps"])
+            if len(muestras) < 3:
+                self._seg_info = "No lo pudo seguir: probá marcándolo más ajustado"
+            else:
+                if manual:
+                    muestras = self._hasta_coincidir(muestras, manual, res["fps"]) or [manual[:3]]
+                a, b = muestras[0][0], muestras[-1][0]
+                self.recorrido.poner_automatico(muestras, a, b)
+                self._tamanos = sorted([m for m in self._tamanos if not a <= m[0] <= b] + res["tamanos"])
+                motivos = self._motivos_seg(res, self._paradas_seg(res))
+                if manual:                              # el punto corregido queda (y se ve en la línea)
+                    self.recorrido.poner_manual(*manual[:3])
+                    motivos = (f"Ajustado desde {fmt_preciso(manual[0])}" if motivos.startswith("Listo")
+                               else motivos)
+                self._seg_info = motivos
+                # Las paradas nuevas, más las de antes que este seguimiento no cubrió
+                self._seg_paradas = self._paradas_seg(res) + [
+                    p for p in self._seg_paradas if not a - 0.2 <= p[0] <= b + 0.2]
+        self._pintar_fila_seg()
+        self._pintar_seg_linea()
+        self._aplicar_recorrido(self.linea.cabezal)
+        self._actualizar_resultado()
+
+    @staticmethod
+    def _hasta_coincidir(muestras, manual, fps):
+        """Qué parte del re-seguimiento (desde una corrección) reemplaza a lo que había:
+        - corrección en un hueco (donde el seguimiento se había detenido): solo rellena el hueco,
+          sin meterse en los tramos ya seguidos de al lado;
+        - corrección dentro de un tramo seguido: hacia cada lado reemplaza hasta que el recorrido
+          nuevo vuelve a coincidir con el viejo (0,3 s seguidos); de ahí en más lo viejo ya estaba bien."""
+        t, _cx, _cy, antes = manual
+        viejo = seguimiento.Recorrido()
+        viejo.puntos = [p for p in antes if not p[3]]           # lo seguido solo, sin puntos a mano
+        if not viejo:
+            return muestras
+        tramos = viejo.tramos_automaticos()
+        dentro = any(a - 0.05 <= t <= b + 0.05 for a, b in tramos)
+        lo, hi = float("-inf"), float("inf")
+        if not dentro:
+            lo = max([b for _a, b in tramos if b < t], default=lo)
+            hi = min([a for a, _b in tramos if a > t], default=hi)
+            return [m for m in muestras if lo < m[0] < hi]
+        necesarias = max(3, int(0.3 * fps))
+
+        def coincide_desde(serie):
+            seguidas = 0
+            for m in serie:
+                c = viejo.centro(m[0])
+                seguidas = seguidas + 1 if abs(c[0] - m[1]) < 0.02 and abs(c[1] - m[2]) < 0.03 else 0
+                if seguidas >= necesarias:
+                    return m[0]
+            return None
+
+        a = coincide_desde(reversed([m for m in muestras if m[0] < t]))
+        b = coincide_desde([m for m in muestras if m[0] > t])
+        # Hacia atrás, si nunca coincide, no más de 2 s: el desvío que se corrige suele venir de poco
+        # antes, y así una corrección equivocada no arruina todo lo que ya estaba bien
+        lo = a if a is not None else t - 2.0
+        hi = b if b is not None else hi
+        return [m for m in muestras if lo <= m[0] <= hi]
+
+    @staticmethod
+    def _motivos_seg(res, pendientes):
+        """Dónde y por qué se detuvo el seguimiento (si no llegó a los bordes de la selección ni
+        a algo que ya estaba seguido)."""
+        desc = {"corte": "cambio de plano", "perdido": "lo perdió de vista"}
+        quedan = {t for _ir, t in pendientes}
+        paradas = [(m, t) for m, t in (res["atras"], res["adelante"]) if m in desc and t in quedan]
+        if not paradas:
+            return "Listo: lo sigue en toda la selección"
+        if len({m for m, _t in paradas}) == 1:
+            return ("Paró en " + " y ".join(fmt_preciso(t) for _m, t in paradas)
+                    + " · " + desc[paradas[0][0]])
+        return "Paró en " + " y ".join(f"{fmt_preciso(t)} ({desc[m]})" for m, t in paradas)
+
+    def _paradas_seg(self, res):
+        """Dónde conviene volver a marcar: justo pasando cada lugar donde se detuvo (en la toma
+        nueva si fue un cambio de plano). Primero hacia adelante."""
+        L = self.linea
+        seguidos = self.recorrido.tramos_automaticos()
+        paradas = []
+        for lado, (m, t) in (("adelante", res["adelante"]), ("atras", res["atras"])):
+            if m not in ("corte", "perdido") or t is None:
+                continue
+            paso = 0.1 if m == "corte" else 0.3
+            ir = min(max(t + paso if lado == "adelante" else t - paso, L.ini), L.fin)
+            if not any(a <= ir <= b for a, b in seguidos):     # del otro lado ya estaba seguido
+                paradas.append((ir, t))
+        return paradas
+
+    def _marcar_en_parada(self):
+        if not self._seg_paradas or not self.preview_path or self.descargando:
+            return
+        ir, _t = self._seg_paradas[0]     # se va cuando un seguimiento nuevo lo cubre
+        self.linea.set_cabezal(ir)
+        self._al_mover_cabezal(ir, False)
+        self._seguir_algo()
+
+    def _poner_punto(self):
+        rect = self.pantalla.recorte()
+        if not rect or not self.preview_path:
+            return
+        self._corregir_en(self.linea.cabezal, rect)
+
+    def _quitar_punto(self):
+        L = self.linea
+        tolerancia = max(0.3, (L.v1 - L.v0) * 0.03)
+        if self.recorrido.quitar_cerca(L.cabezal, tolerancia):
+            self._seg_info = ""
+            self._aplicar_recorrido(L.cabezal)
+        else:
+            self._seg_info = "No hay un punto cerca del cabezal"
+        self._pintar_fila_seg()
+        self._pintar_seg_linea()
+        self._actualizar_resultado()
+
+    def _borrar_seguimiento(self):
+        if self._siguiendo is not None:
+            self._siguiendo.set()
+            self._siguiendo = None
+        self.recorrido.limpiar()
+        self._tamanos = []
+        self._seg_info = ""
+        self._seg_paradas = []
+        self._pintar_fila_seg()
+        self._pintar_seg_linea()
+        self._actualizar_resultado()
+
+    def _olvidar_seguimiento(self):
+        """Otro video o encuadre «Original»: el recorrido ya no sirve."""
+        if self._siguiendo is not None:
+            self._siguiendo.set()
+            self._siguiendo = None
+        self._cancelar_eleccion()
+        self.recorrido.limpiar()
+        self._tamanos = []
+        self._seg_info = ""
+        self._seg_paradas = []
+        self._pintar_fila_seg()
+        self._pintar_seg_linea()
+
+    def _copia_recorrido(self):
+        if not self.recorrido:
+            return None
+        copia = seguimiento.Recorrido()
+        copia.puntos = list(self.recorrido.puntos)
+        return copia
 
     def _elegir_calidad(self, calidad):
         """El usuario eligió una calidad. «Solo audio» pasa al editor de audio (onda y portada);
@@ -1147,7 +2082,7 @@ class VideraCatch(ctk.CTk):
         self.e_buscar.delete(0, "end")
         self.e_buscar.insert(0, texto)
         self._ultima_consulta = ""                 # pegar siempre busca, aunque sea lo mismo
-        self._buscar_audio()
+        self._buscar_audio(True)
 
     def _elegir_carpeta(self):
         carpeta = filedialog.askdirectory(initialdir=self.carpeta if os.path.isdir(self.carpeta) else None)
@@ -1169,6 +2104,8 @@ class VideraCatch(ctk.CTk):
             os.startfile(self.carpeta)
 
     def _vista_principal(self):
+        if self.editando and not self._editor_listo():
+            return self.carga_ed, dict(row=0, column=0, rowspan=2, sticky="nsew")
         if self.modo == "audio":
             return self.zona_audio, dict(row=0, column=0, sticky="nsew")
         return self.zona_video, dict(row=0, column=0, sticky="nsew")
@@ -1624,10 +2561,12 @@ class VideraCatch(ctk.CTk):
             "cuenta": self._cuenta,
             "navegador_login": self.cfg.get("navegador_login"),
             "historial": self._historial,
+            "calidad_vista": self.calidad_vista,     # calidad para ver (vista previa y editor)
+            "busquedas": self._busquedas,
         })
 
     def _tecla(self, e, accion):
-        if self.vista != "descarga" or self.modo != "video" or isinstance(e.widget, (tk.Entry, tk.Text)):
+        if self.vista != "descarga" or not self.editando or isinstance(e.widget, (tk.Entry, tk.Text)):
             return
         accion()
 
@@ -1648,12 +2587,12 @@ class VideraCatch(ctk.CTk):
             if self.log.winfo_ismapped():
                 self._toggle_log()
             self.cuerpo.grid_remove()
-            self.fila_volver.grid_remove()
+            self.b_volver.grid_remove()
             self.lista_audio.grid()
         else:
             self._parar_escucha()
             self.lista_audio.grid_remove()
-            self.fila_volver.grid()
+            self.b_volver.grid()
             self.cuerpo.grid()
 
     def _bloquear_busqueda(self, bloquear):
@@ -1704,7 +2643,11 @@ class VideraCatch(ctk.CTk):
             f.set_elegida(f is fila)
         if not self.descargando:
             self._ocultar_fin()
+            if self.editando and (not self._item or self._item["url"] != fila.pista["url"]):
+                self._activar_edicion(False)
         self._item = fila.pista
+        if self._ultima_consulta:
+            self._recordar_busqueda(self._ultima_consulta)
         self._ir_a_pestaña("video" if ytdlp.es_video(self._item) else "audio")
 
     def _sincronizar_item(self):
@@ -1814,7 +2757,7 @@ class VideraCatch(ctk.CTk):
         if not self._escena_play or not self.pista or self.modo != "audio":
             return
         x, y, tam = self._escena_play
-        r = self.repro if isinstance(self.repro, ReproduccionAudio) else None
+        r = self.repro if isinstance(self.repro, (ReproduccionAudio, StreamAudio)) else None
         L = self.linea
         if r and r.inicio is not None:
             estado, prog = "sonando", (r.posicion() - L.ini) / max(0.1, L.fin - L.ini)
@@ -1844,11 +2787,12 @@ class VideraCatch(ctk.CTk):
     # ── Búsqueda automática ──
 
     def _al_escribir(self, e):
-        if e.keysym in ("Return", "KP_Enter", "Up", "Down", "Left", "Right", "Home", "End",
+        if e.keysym in ("Return", "KP_Enter", "Up", "Down", "Left", "Right", "Home", "End", "Escape", "Tab",
                         "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R"):
             return
         texto = self.e_buscar.get().strip()
         self._programar_busqueda(250 if ytdlp.es_link(texto) else 800)
+        self._mostrar_sugerencias()
 
     def _programar_busqueda(self, espera):
         if self._busqueda_job:
@@ -1872,6 +2816,8 @@ class VideraCatch(ctk.CTk):
         if modo == self.modo or self.descargando:
             return
         self._ocultar_fin()                       # la tarjeta era de la descarga del otro modo
+        if self.editando:                         # se vuelve a la vista previa
+            self._activar_edicion(False)
         self._parar()
         self._parar_escucha()
         if self.log.winfo_ismapped():
@@ -1888,26 +2834,18 @@ class VideraCatch(ctk.CTk):
         audio = modo == "audio"
 
         # Izquierda: video + editor o lista de resultados
+        self._mostrar_editor_o_vista()
+        self._mostrar_reintentar(False)
         if audio:
-            self.zona_video.grid_remove()
-            self.zona_audio.grid(row=0, column=0, sticky="nsew")
-            self._programar_escena()
-            self.editor.grid(row=1, column=0, sticky="ew", pady=(14, 0))
             # Editor de audio: sin encuadre, con botón de escuchar
-            self.m_encuadre.marco.grid_remove()
-            self.l_tiempo.grid(row=0, column=1, sticky="w", padx=(8, 8))
-            self.b_play_audio.grid(row=0, column=0)
+            self.sec_enc.grid_remove()
+            self.l_tiempo.grid(row=1, column=1, sticky="w", padx=(8, 8))
+            self.b_play_audio.grid(row=1, column=0)
             self._pintar_play_audio()
-            self._mostrar_reintentar(bool(self.pista and self.linea.tira is None and not self._audio_proc
-                                          and self._audio_url is None and self._leyendo_pista is None))
         else:
-            self.zona_audio.grid_remove()
-            self.zona_video.grid(row=0, column=0, sticky="nsew")
-            self.editor.grid(row=1, column=0, sticky="ew", pady=(14, 0))
             self.b_play_audio.grid_remove()
-            self._mostrar_reintentar(False)
-            self.l_tiempo.grid(row=0, column=0, sticky="", padx=(2, 8))
-            self.m_encuadre.marco.grid()
+            self.l_tiempo.grid(row=1, column=1, sticky="", padx=(2, 8))
+            self.sec_enc.grid()
 
         # Panel: título, calidad (en Audio siempre «Solo audio») y formato
         if audio:
@@ -1972,9 +2910,10 @@ class VideraCatch(ctk.CTk):
         L.set_mensaje("Elegí un tema de la lista para ver su onda" if self.modo == "audio"
                       else "La línea de tiempo aparece cuando el editor está listo")
         self._pintar_fija()
+        self._mostrar_fila_seg()
 
     def _pintar_play_audio(self):
-        r = self.repro if isinstance(self.repro, ReproduccionAudio) else None
+        r = self.repro if isinstance(self.repro, (ReproduccionAudio, StreamAudio)) else None
         L = self.linea
         if r and r.inicio is not None:
             prog = (r.posicion() - L.ini) / max(0.1, L.fin - L.ini)
@@ -1990,10 +2929,13 @@ class VideraCatch(ctk.CTk):
 
     # ── Pestaña Audio: búsqueda, lista y pre-escucha ──────────────────────
 
-    def _buscar_audio(self):
+    def _buscar_audio(self, a_proposito=False):
         consulta = self.e_buscar.get().strip()
         if not consulta or self.descargando:
             return
+        self._ocultar_sug()
+        if a_proposito:
+            self._recordar_busqueda(consulta)
         if self._busqueda_job:
             self.after_cancel(self._busqueda_job)
             self._busqueda_job = None
@@ -2086,81 +3028,124 @@ class VideraCatch(ctk.CTk):
                 "thumb": d.get("thumbnail_url"), "fuente": "SoundCloud"}
 
     def _hilo_buscar(self, n, consulta, ipv4):
-        error, cabecera = None, None
+        """Busca en los servicios a la vez y muestra cada uno apenas responde (agrupados)."""
         if ytdlp.es_tema_soundcloud(consulta):
             # Link de un tema de SoundCloud: ese tema + su título en YouTube Music y en YouTube
+            orden = ["SoundCloud", "YouTube Music", "YouTube"]
+            self._grupos_listos(n, consulta, orden, "Leyendo el tema…")
             tema = self._tema_soundcloud(consulta)
             if tema is None:
-                pistas, error = self._correr_busqueda(consulta, "SoundCloud", ipv4)
+                pistas, _err = self._correr_busqueda(consulta, "SoundCloud", ipv4)
                 tema = pistas[0] if pistas else None
-            pistas = [tema] if tema else []
-            if tema:
-                buscado = ytdlp.limpiar_titulo(tema["titulo"])
-                if tema["artista"] and tema["artista"].lower() not in buscado.lower():
-                    buscado = f"{tema['artista']} - {buscado}"
-                with ThreadPoolExecutor(max_workers=2) as ex:
-                    f_ytm = ex.submit(self._correr_busqueda, buscado, "YouTube Music", ipv4)
-                    f_yt = ex.submit(self._correr_busqueda, buscado, "YouTube", ipv4)
-                    ytm, yt = f_ytm.result()[0][:5], f_yt.result()[0]
-                pistas += ytm + yt
-                cabecera = (f"El tema + {len(ytm)} en YouTube Music y {len(yt)} en YouTube"
-                            if ytm or yt else "El tema (no se encontró en YouTube)")
-            self.cola.put(("llamar", self._mostrar_resultados, (n, consulta, pistas, error, cabecera)))
-            self._miniaturas(n, pistas)
+            if tema is None:
+                self.cola.put(("llamar", self._mostrar_resultados,
+                               (n, consulta, [], "No se pudo leer el link de SoundCloud.")))
+                return
+            self._grupo_llego(n, "SoundCloud", [tema], None)
+            self._buscar_en(n, self._titulo_para_buscar(tema), ["YouTube Music", "YouTube"], ipv4, tema=tema)
             return
         if ytdlp.es_youtube(consulta) and not ytdlp.es_lista_youtube(consulta):
             # Link de un video: ese video + su versión oficial en YouTube Music (el audio
             # del disco, sin intros ni cortes del videoclip) + lo que haya en SoundCloud
+            orden = ["YouTube", "YouTube Music", "SoundCloud"]
+            self._grupos_listos(n, consulta, orden, "Leyendo el video…")
             video = self._video_youtube(consulta)
             if video is None:
-                pistas, error = self._correr_busqueda(consulta, "YouTube", ipv4)
+                pistas, _err = self._correr_busqueda(consulta, "YouTube", ipv4)
                 video = pistas[0] if pistas else None
-            pistas = [video] if video else []
-            if video:
-                buscado = ytdlp.limpiar_titulo(video["titulo"])
-                autor = video["artista"].removesuffix(" - Topic").removesuffix("VEVO")
-                if autor and autor.lower() not in buscado.lower():
-                    buscado = f"{autor} - {buscado}"
-                with ThreadPoolExecutor(max_workers=2) as ex:
-                    f_ytm = ex.submit(self._correr_busqueda, buscado, "YouTube Music", ipv4)
-                    f_sc = ex.submit(self._correr_busqueda, buscado, "SoundCloud", ipv4)
-                    ytm, en_sc = f_ytm.result()[0][:5], f_sc.result()[0]
-                pistas += ytm + en_sc
-                cabecera = (f"El video + {len(ytm)} en YouTube Music y {len(en_sc)} en SoundCloud"
-                            if ytm or en_sc else "El video (no se encontró en YouTube Music ni SoundCloud)")
-        elif ytdlp.es_link(consulta):
+            if video is None:
+                self.cola.put(("llamar", self._mostrar_resultados,
+                               (n, consulta, [], "No se pudo leer el link de YouTube.")))
+                return
+            self._grupo_llego(n, "YouTube", [video], None)
+            self._buscar_en(n, self._titulo_para_buscar(video), ["YouTube Music", "SoundCloud"], ipv4, tema=video)
+            return
+        if ytdlp.es_link(consulta):
             pistas, error = self._correr_busqueda(consulta, "", ipv4)
-        else:
-            # Texto: SoundCloud, YouTube Music y YouTube a la vez, intercalados
-            # (1.º de cada uno, 2.º de cada uno…)
-            with ThreadPoolExecutor(max_workers=3) as ex:
-                f_sc = ex.submit(self._correr_busqueda, consulta, "SoundCloud", ipv4)
-                f_ytm = ex.submit(self._correr_busqueda, consulta, "YouTube Music", ipv4)
-                f_yt = ex.submit(self._correr_busqueda, consulta, "YouTube", ipv4)
-                (sc, err_sc), (ytm, _), (yt, err_yt) = f_sc.result(), f_ytm.result(), f_yt.result()
-            ytm = ytm[:5]
-            pistas = [p for grupo in itertools.zip_longest(sc, ytm, yt) for p in grupo if p]
-            error = err_sc if not pistas and err_sc else (err_yt if not pistas else None)
-            if pistas:
-                cabecera = (f"{len(pistas)} resultados · {len(sc)} de SoundCloud, "
-                            f"{len(ytm)} de YouTube Music, {len(yt)} de YouTube")
-        if pistas:
-            error = None
-        self.cola.put(("llamar", self._mostrar_resultados, (n, consulta, pistas, error, cabecera)))
+            self.cola.put(("llamar", self._mostrar_resultados, (n, consulta, pistas, None if pistas else error)))
+            self._miniaturas(n, pistas)
+            return
+        # Texto: YouTube, YouTube Music y SoundCloud a la vez
+        orden = ["YouTube", "YouTube Music", "SoundCloud"]
+        self._grupos_listos(n, consulta, orden, f"Buscando «{consulta[:40]}»…")
+        self._buscar_en(n, consulta, orden, ipv4)
+
+    @staticmethod
+    def _titulo_para_buscar(p):
+        """«Artista - Tema» limpio, para encontrar lo mismo en los otros servicios."""
+        buscado = ytdlp.limpiar_titulo(p["titulo"])
+        autor = (p["artista"] or "").removesuffix(" - Topic").removesuffix("VEVO")
+        if autor and autor.lower() not in buscado.lower():
+            buscado = f"{autor} - {buscado}"
+        return buscado
+
+    def _buscar_en(self, n, consulta, fuentes, ipv4, tema=None):
+        """Una búsqueda por servicio en paralelo; cada una se muestra cuando termina."""
+        with ThreadPoolExecutor(max_workers=len(fuentes)) as ex:
+            futuros = {ex.submit(self._correr_busqueda, consulta, f, ipv4): f for f in fuentes}
+            for fut in as_completed(futuros):
+                if n != self._busqueda_n:
+                    return                            # ya hay una búsqueda más nueva
+                fuente = futuros[fut]
+                pistas, error = fut.result()
+                if fuente == "YouTube Music":
+                    pistas = pistas[:5]
+                if tema is not None:                  # no repetir el tema del link
+                    pistas = [p for p in pistas if p["url"] != tema["url"]]
+                self._grupo_llego(n, fuente, pistas, error)
+
+    def _grupos_listos(self, n, consulta, orden, cabecera):
+        self._resultados = {"n": n, "consulta": consulta, "faltan": set(orden), "total": 0, "error": None}
+        self.cola.put(("llamar", self._mostrar_grupos, (n, orden, cabecera)))
+
+    def _grupo_llego(self, n, fuente, pistas, error):
+        self.cola.put(("llamar", self._llenar_grupo, (n, fuente, pistas, error)))
         self._miniaturas(n, pistas)
 
-    def _miniaturas(self, n, pistas):
-        with ThreadPoolExecutor(max_workers=6) as ex:
-            for i, p in enumerate(pistas):
-                if p["thumb"]:
-                    ex.submit(self._bajar_mini, n, i, p["thumb"])
+    def _mostrar_grupos(self, n, orden, cabecera):
+        if n == self._busqueda_n:
+            self.lista_audio.preparar_grupos(cabecera, orden, self._abrir_item, self._escuchar, self._abrir_item)
 
-    def _bajar_mini(self, n, i, url):
+    def _llenar_grupo(self, n, fuente, pistas, error):
+        r = getattr(self, "_resultados", None)
+        if n != self._busqueda_n or not r or r["n"] != n:
+            return
+        filas = self.lista_audio.llenar_grupo(fuente, pistas, error)
+        url_elegida = self._item["url"] if self._item else None
+        for f in filas:
+            f.set_elegida(f.pista["url"] == url_elegida)
+        r["faltan"].discard(fuente)
+        r["total"] += len(pistas)
+        r["error"] = r["error"] or error
+        consulta = r["consulta"]
+        if r["faltan"]:
+            if r["total"]:
+                self.lista_audio.set_cabecera(f"{r['total']} resultados para «{consulta[:40]}» · buscando más…")
+        elif r["total"]:
+            self.lista_audio.set_cabecera(f"{r['total']} resultado{'s' if r['total'] != 1 else ''} "
+                                          f"para «{consulta[:40]}»")
+        else:
+            self._mostrar_resultados(n, consulta, [], r["error"])
+
+    def _miniaturas(self, n, pistas):
+        if not pistas:
+            return
+        _hilo(self._hilo_miniaturas, n, list(pistas))
+
+    def _hilo_miniaturas(self, n, pistas):
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for p in pistas:
+                if p["thumb"]:
+                    ex.submit(self._bajar_mini, n, p)
+
+    def _bajar_mini(self, n, p):
+        if n != self._busqueda_n:
+            return
         try:
-            img = bajar_imagen(url)
+            img = bajar_imagen(p["thumb"])
         except Exception:
             return
-        self.cola.put(("llamar", self._mini_pista, (n, i, img)))
+        self.cola.put(("llamar", self._mini_pista, (n, p, img)))
 
     def _mostrar_resultados(self, n, consulta, pistas, error, cabecera=None):
         if n != self._busqueda_n:
@@ -2179,9 +3164,12 @@ class VideraCatch(ctk.CTk):
         for f in filas:
             f.set_elegida(f.pista["url"] == url_elegida)
 
-    def _mini_pista(self, n, i, img):
-        if n == self._busqueda_n and i < len(self.lista_audio.filas):
-            self.lista_audio.filas[i].set_miniatura(img)
+    def _mini_pista(self, n, p, img):
+        if n != self._busqueda_n:
+            return
+        for f in self.lista_audio.filas:
+            if f.pista is p and f.winfo_exists():
+                f.set_miniatura(img)
 
     def _cargar_pista(self, p):
         if self.pista is not p:
@@ -2195,8 +3183,7 @@ class VideraCatch(ctk.CTk):
         meta = [x for x in (p["artista"], fmt_tiempo(p["duracion"]) if p["duracion"] else "", p["fuente"]) if x]
         self.a_meta.configure(text="  ·  ".join(meta), text_color=MUTED)
         self._poner_nombre("audio", nombre_seguro(p["titulo"]))
-        self._estado("Listo para descargar" if self.audio_path and self._audio_url == p["url"]
-                     else "Cargando la onda de sonido…")
+        self._estado("Listo para descargar")
         if not (self._info_pista and self._info_pista["url"] == p["url"]):
             self._audios_pista = []
             self._info_pista = None
@@ -2227,14 +3214,16 @@ class VideraCatch(ctk.CTk):
         d = datos or {}
         artista = d.get("artist") or d.get("uploader") or d.get("channel") or ""
         artista = artista.removesuffix(" - Topic")           # canales automáticos de YouTube Music
+        stream = ytdlp.stream_audio(d, hls=True) if datos else None
         self.cola.put(("llamar", self._info_pista_lista,
-                       (url, ruta_json if datos else None, audios, ipv4, duracion, artista)))
+                       (url, ruta_json if datos else None, audios, ipv4, duracion, artista, stream)))
 
-    def _info_pista_lista(self, url, ruta_json, audios, ipv4, duracion=None, artista=""):
+    def _info_pista_lista(self, url, ruta_json, audios, ipv4, duracion=None, artista="", stream=None):
         if self._leyendo_pista == url:
             self._leyendo_pista = None
         if not self.pista or self.pista["url"] != url:
             return                                # ya eligieron otro tema
+        self._stream_pista = (url, stream)
         self._audios_pista = audios
         p = self.pista
         if (duracion and not p.get("duracion")) or (artista and not p.get("artista")):
@@ -2254,7 +3243,14 @@ class VideraCatch(ctk.CTk):
                 self.duracion = p["duracion"]
                 self.linea.configurar(p["duracion"])
                 self._linea_a_entradas()
-        self._cargar_audio(url)
+                self._pintar_vista()
+        if self.modo == "audio" and self.editando:     # el editor ya estaba esperando
+            self._cargar_audio(url)
+        if self._play_pendiente == url and self.modo == "audio" and not self.repro:
+            self._play_pendiente = None
+            if not self.descargando:
+                self._estado("Listo para descargar")
+            self._play_pausa()
         self._actualizar_seleccion()
 
     # ── Editor de audio: onda de sonido y escucha del recorte ─────────────
@@ -2345,8 +3341,8 @@ class VideraCatch(ctk.CTk):
         self.cola.put(("llamar", self._audio_listo, (url, archivo, img)))
 
     def _audio_prog(self, url, pct):
-        if self.modo == "audio" and self.pista and self.pista["url"] == url and not self.descargando:
-            self._estado(f"Cargando la onda de sonido · {pct:.0f}%")
+        if self.modo == "audio" and self.pista and self.pista["url"] == url and self.editando:
+            self._carga(pct)
 
     def _audio_listo(self, url, archivo, img):
         if not self.pista or self.pista["url"] != url:
@@ -2358,16 +3354,17 @@ class VideraCatch(ctk.CTk):
                 self._reintento_onda = url
                 self._cargar_audio(url)
                 return
-            if self.modo == "audio" and not self.descargando:
-                self._estado("No se pudo cargar la onda. Igual podés descargar.", ERR)
-                self._mostrar_reintentar(True)
+            if self.modo == "audio" and self.editando:
+                self._carga(error="No se pudo bajar el audio. Igual podés descargarlo desde la vista previa.")
             return
         self.audio_path = archivo
         if self.modo == "audio":
             if img is not None and self.duracion:
                 self.linea.set_tira(img)
-            if not self.descargando:
-                self._estado("Listo para descargar")
+            if self.editando:
+                self._mostrar_editor_o_vista()
+                if not self.descargando:
+                    self._estado("Editor listo")
         elif self._editores.get("audio") is not None:
             self._editores["audio"]["tira"] = img
 
@@ -2464,6 +3461,16 @@ class VideraCatch(ctk.CTk):
         self._audios_video = []
         self.video_id = None
         self.preview_path = None
+        self._frame_url = None
+        self._streams = {}
+        self._vistas = list(ytdlp.VISTAS)
+        self._audio_stream = None
+        self._olvidar_seguimiento()
+        if ytdlp.ENCUADRES.get(self.m_encuadre.get()) is not None:     # cada video arranca sin encuadre
+            self.m_encuadre.set("Original")
+        self.pantalla.set_encuadre(None)
+        self.editando = False
+        self._mostrar_editor_o_vista()
         self.pantalla.boton_play(False)
         self.pantalla.set_aspecto(None)
         self.linea.limpiar()
@@ -2566,6 +3573,11 @@ class VideraCatch(ctk.CTk):
         self._alturas = info.get("calidades") or {}
         self._dims = info.get("dimensiones") or {}
         self._audios_video = info.get("audios") or []
+        self._vistas = info.get("vistas") or list(ytdlp.VISTAS)
+        self._streams = info.get("streams") or {}
+        self._frame_url = self._streams.get(self._vista_actual())
+        self._pintar_menus_vista()
+        self._audio_stream = info.get("stream_audio")
         self._calidades_del_video(list(self._alturas))
         self.pantalla.set_aspecto(info.get("aspecto"))
         self.aspecto_video = info.get("aspecto") or 16 / 9
@@ -2585,7 +3597,10 @@ class VideraCatch(ctk.CTk):
             self._linea_a_entradas()
         self._actualizar_resultado()
         self._estado("Listo para descargar")
-        self._preparar_editor()
+        self._pintar_vista()
+        self.pantalla.boton_play(bool(self._frame_url))      # se puede mirar sin bajar nada
+        if self.editando:
+            self._preparar_editor()
 
     def _mostrar_thumb(self, url, img):
         if url == self._info_url and self.preview_path is None and self.repro is None:
@@ -2595,22 +3610,23 @@ class VideraCatch(ctk.CTk):
 
     def _preparar_editor(self):
         url = self._info_url
-        if not url or not self.video_id or not self.duracion or self.preview_url == url:
+        clave = self._clave_copia()
+        if not url or not self.video_id or not self.duracion or self.preview_url == clave:
             return
         self._cancelar_preview()
-        self.preview_url = url
+        self.preview_url = clave
         self.preview_path = None
         self.preview_intentos = 0
-        self._bajar_preview(url)
+        self._bajar_preview(clave)
 
-    def _bajar_preview(self, url):
-        if url != self.preview_url:
+    def _bajar_preview(self, clave):
+        """clave = (link, alto): la copia para editar de ese video en esa calidad."""
+        if clave != self.preview_url:
             return
-        destino = os.path.join(TEMP_DIR, f"prev_{self.video_id}.%(ext)s")
-        cmd = ytdlp.cmd_preview(self._origen(url, self.preview_intentos > 0), destino, self.forzar_ipv4)
-        self.pantalla.mensaje("")
-        self.pantalla.cargando(True)
-        _hilo(self._hilo_preview, url, cmd)
+        url, alto = clave
+        destino = os.path.join(TEMP_DIR, f"prev_{self.video_id}_{alto}.%(ext)s")
+        cmd = ytdlp.cmd_preview(self._origen(url, self.preview_intentos > 0), destino, self.forzar_ipv4, alto)
+        _hilo(self._hilo_preview, clave, cmd)
 
     def _hilo_preview(self, url, cmd):
         try:
@@ -2650,16 +3666,21 @@ class VideraCatch(ctk.CTk):
             if red and self.preview_intentos < ytdlp.MAX_INTENTOS - 1:
                 self.preview_intentos += 1
                 self.forzar_ipv4 = True
-                self.pantalla.cargando(True, f"Reintentando ({self.preview_intentos})…")
+                if self.editando and self.modo == "video":
+                    self._carga(texto=f"El servidor no respondió. Reintentando ({self.preview_intentos})…")
                 self.after(2500, lambda: self._bajar_preview(url))
                 return
             self.preview_url = None
-            self.pantalla.cargando(False)
-            self.pantalla.mensaje("No se pudo cargar la vista previa. Podés escribir los tiempos a mano.")
+            if self.editando and self.modo == "video":
+                self._carga(error="No se pudo bajar la copia para editar. Revisá la conexión.")
             return
         self.preview_path = archivo
-        self.pantalla.cargando(False)
         self.pantalla.boton_play(True)
+        if self.editando and self.modo == "video":
+            self._mostrar_editor_o_vista()
+            if not self.descargando:
+                self._estado("Editor listo")
+        self._mostrar_fila_seg()
         self._pedir_frame(self.linea.cabezal)
         self.l_tiempo.configure(text=fmt_preciso(self.linea.cabezal))
         if self.duracion:
@@ -2690,7 +3711,8 @@ class VideraCatch(ctk.CTk):
     # ── Editor: fotograma al mover el cabezal ─────────────────────────────
 
     def _pedir_frame(self, t):
-        if self.modo != "video" or not self.preview_path:
+        """Cuadro en el segundo t: de la vista previa o, mientras baja, directo del sitio."""
+        if self.modo != "video" or not (self.preview_path or self._frame_url):
             return
         self._scrub_t = t
         self._scrub_evt.set()
@@ -2700,11 +3722,13 @@ class VideraCatch(ctk.CTk):
         while True:
             self._scrub_evt.wait()
             self._scrub_evt.clear()
-            t, ruta = self._scrub_t, self.preview_path
+            t, ruta, agente = self._scrub_t, self.preview_path, None
+            if not ruta and self._frame_url:
+                ruta, agente = self._frame_url
             if t is None or not ruta:
                 continue
             try:
-                img = frame_en(ruta, t)
+                img = frame_en(ruta, t, agente=agente)
             except Exception:
                 img = None
             if img is not None and self._scrub_t == t:
@@ -2713,17 +3737,20 @@ class VideraCatch(ctk.CTk):
     # ── Editor: sincronizar entradas y línea ──────────────────────────────
 
     def _al_cambiar_rango(self, ini, fin, cual):
-        self._parar()
+        self._pausar_para_adelantar()
         self._linea_a_entradas()
         t = ini if cual == "ini" else fin
         self._pedir_frame(t)
+        self._aplicar_recorrido(t)
         self.l_tiempo.configure(text=fmt_preciso(t))
 
-    def _al_mover_cabezal(self, t, _soltado):
-        if self.repro:
-            self._parar()
+    def _al_mover_cabezal(self, t, soltado):
+        self._pausar_para_adelantar()
         self.l_tiempo.configure(text=fmt_preciso(t))
         self._pedir_frame(t)
+        self._aplicar_recorrido(t)
+        if soltado:
+            self._seguir_reproduciendo()
 
     def _linea_a_entradas(self):
         L = self.linea
@@ -2814,27 +3841,49 @@ class VideraCatch(ctk.CTk):
     # ── Editor: reproducción ──────────────────────────────────────────────
 
     def _play_pausa(self):
+        if self.pantalla.eligiendo:
+            return
         if self.repro:
             self._parar()
             return
         if self.modo == "audio":
-            if not self.audio_path:
-                self._estado("El audio todavía se está cargando…")
+            if not self.pista:
                 return
             self._parar_escucha()
             L = self.linea
-            t0 = L.cabezal if L.ini <= L.cabezal < L.fin - 0.2 else L.ini
-            self.repro = ReproduccionAudio(self.audio_path, t0, L.fin)
+            if self.editando:
+                if not self.audio_path:
+                    return
+                t0 = L.cabezal if L.ini <= L.cabezal < L.fin - 0.2 else L.ini
+                self.repro = ReproduccionAudio(self.audio_path, t0, L.fin)
+            else:
+                url = self.pista["url"]
+                s = self._stream_pista
+                if not (s and s[0] == url and s[1]):
+                    if self._leyendo_pista == url:          # suena apenas llegue el link
+                        self._play_pendiente = url
+                        self._estado("Preparando el audio…", TEXT)
+                    else:
+                        self._estado("Este tema no se puede escuchar acá. Igual podés descargarlo.", ERR)
+                    return
+                dur = self.duracion or self.pista.get("duracion") or 0
+                t0 = L.cabezal if dur and L.cabezal < dur - 0.5 else 0.0
+                self.repro = StreamAudio(s[1], t0, dur or 6 * 3600)
             self._tick_audio()
             return
-        if not self.preview_path:
-            self._estado("El editor todavía se está preparando…")
+        if not self.preview_path and not self._frame_url:
+            self._estado("Este video no se puede ver sin bajarlo: tocá Editar." if not self.editando
+                         else "El editor todavía se está preparando…")
             return
         ini, fin, cab = self.linea.ini, self.linea.fin, self.linea.cabezal
         t0 = cab if ini <= cab < fin - 0.2 else ini
         w, h = self.pantalla.tamano()
         w, h = max(2, w - w % 2), max(2, h - h % 2)
-        self.repro = Reproduccion(self.preview_path, t0, fin, w, h)
+        if self.preview_path:
+            self.repro = Reproduccion(self.preview_path, t0, fin, w, h)
+        else:
+            video, agente = self._frame_url
+            self.repro = ReproduccionStream(video, self._audio_stream, agente, t0, fin, w, h)
         self._ultimo_n = 0
         self.pantalla.reproduciendo(True)
         self._tick()
@@ -2843,12 +3892,21 @@ class VideraCatch(ctk.CTk):
         r = self.repro
         if not r:
             return
+        if getattr(r, "cargando", False):              # desde internet: hasta que arranca
+            if not self.pantalla._cargando:
+                self._carga_stream = True
+                self.pantalla.cargando(True)
+        elif self._carga_stream:
+            self._carga_stream = False
+            self.pantalla.cargando(False)
         frame, n = r.ultimo()
         if frame is not None and n != self._ultimo_n:
             self._ultimo_n = n
             self.pantalla.mostrar_frame(Image.frombuffer("RGB", r.size, frame, "raw", "RGB", 0, 1))
             pos = min(r.posicion(), self.linea.fin)
             self.linea.set_cabezal(pos)
+            self._pintar_pos_vista(pos)
+            self._aplicar_recorrido(pos)
             self.l_tiempo.configure(text=fmt_preciso(pos))
         if r.terminado:
             self._parar()
@@ -2857,26 +3915,33 @@ class VideraCatch(ctk.CTk):
 
     def _tick_audio(self):
         r = self.repro
-        if not isinstance(r, ReproduccionAudio):
+        if not isinstance(r, (ReproduccionAudio, StreamAudio)):
             return
         if r.inicio is not None:
             pos = r.posicion()
             self.linea.set_cabezal(pos)
             self.l_tiempo.configure(text=fmt_preciso(pos))
+            self._pintar_pos_vista(pos)
         self._pintar_play_audio()
         if r.terminado:
+            if r.fallo and isinstance(r, StreamAudio):
+                self._estado("No se pudo reproducir. Igual podés descargarlo.", ERR)
             self._parar()
             return
         self.after(30, self._tick_audio)
 
     def _parar(self):
+        self._play_pendiente = None
         if self.repro:
             self.repro.parar()
             self.repro = None
+        if self._carga_stream:
+            self._carga_stream = False
+            self.pantalla.cargando(False)
         if hasattr(self, "b_play_audio"):
             self._pintar_play_audio()
         self.pantalla.reproduciendo(False)
-        self.pantalla.boton_play(bool(self.preview_path))
+        self.pantalla.boton_play(bool(self.preview_path or (self._frame_url and self.duracion)))
 
     # ── Actualizar yt-dlp ─────────────────────────────────────────────────
 
@@ -2926,6 +3991,9 @@ class VideraCatch(ctk.CTk):
             self._descargar()
 
     def _descargar(self):
+        if self._siguiendo is not None:
+            return self._estado("Esperá a que termine el seguimiento.", ERR)
+        self._cancelar_eleccion()
         audio = self.modo == "audio"
         url = (self.pista["url"] if self.pista else "") if audio else self.e_url.get().strip()
         nombre = nombre_seguro(self.e_nombre.get())
@@ -2958,6 +4026,8 @@ class VideraCatch(ctk.CTk):
                 return self._estado("«Hasta» tiene que ser mayor que «Desde».", ERR)
             seccion = (inicio, fin)
 
+        if not self.editando:                        # vista previa: entero, tal cual
+            seccion = None
         self._parar()
         self._parar_escucha()
         self._guardar()
@@ -2975,7 +4045,7 @@ class VideraCatch(ctk.CTk):
         # yt-dlp no pisa archivos existentes: elegimos un nombre libre («x (2)»…)
         nombre = ruta_libre(self.carpeta, nombre, formato)
         destino = os.path.join(self.carpeta, nombre)
-        ratio = None if audio else self._ratio()
+        ratio = None if audio or not self.editando else self._ratio()
         encuadre = None
         mover_a = None
         if calidad == ytdlp.SOLO_AUDIO:
@@ -2985,7 +4055,7 @@ class VideraCatch(ctk.CTk):
             destino = os.path.join(TEMP_DIR, f"descarga_{int(time.time() * 1000)}")
         elif ratio and self.enc_rect:
             # yt-dlp baja a la carpeta temporal y ffmpeg deja el recorte en el destino final
-            encuadre = (self.enc_rect, f"{destino}.{formato}")
+            encuadre = (self.enc_rect, f"{destino}.{formato}", self._copia_recorrido())
             destino = os.path.join(TEMP_DIR, f"descarga_{int(time.time() * 1000)}")
         self._trabajo = {
             "url": url,
@@ -3001,6 +4071,8 @@ class VideraCatch(ctk.CTk):
         self._fase_encuadre = False
         self.descargando = True
         self._bloquear_busqueda(True)
+        self._pintar_fila_seg()
+        self._pintar_vista()
         self.cancelado = False
         self.intentos = 0
         self._ocultar_fin()
@@ -3045,10 +4117,23 @@ class VideraCatch(ctk.CTk):
 
     def _lanzar_encuadre(self):
         t = self._trabajo
-        rect, final = t["encuadre"]
+        rect, final, recorrido = t["encuadre"]
         entrada = self.ultimo_archivo
         total = (t["seccion"][1] - t["seccion"][0]) if t["seccion"] else (self.duracion or 0)
-        cmd = ytdlp.cmd_encuadre(FFMPEG, entrada, final, rect, t["formato"])
+        filtro = None
+        if recorrido:
+            # El encuadre se mueve cuadro a cuadro siguiendo el recorrido, a la calidad final
+            try:
+                iw, ih, desfase = seguimiento.medidas(FFMPEG, entrada)
+                fps = seguimiento.fps_de(FFMPEG, entrada)
+                t0 = t["seccion"][0] if t["seccion"] else 0.0
+                comandos = os.path.join(TEMP_DIR, f"recorrido_{int(time.time() * 1000)}.txt")
+                medidas = seguimiento.escribir_comandos(comandos, recorrido, rect, t0, total + 2.0, fps,
+                                                        iw, ih, desfase)
+                filtro = seguimiento.filtro_recorte_movil(comandos, *medidas)
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+                self._log(f"— No se pudo preparar el seguimiento ({e}): el encuadre queda fijo.")
+        cmd = ytdlp.cmd_encuadre(FFMPEG, entrada, final, rect, t["formato"], filtro)
         self._log("> " + subprocess.list2cmdline(cmd))
         self._estado("Ajustando el encuadre…", TEXT)
         self.progreso.configure(mode="indeterminate", progress_color=tema.SEL)
@@ -3163,6 +4248,8 @@ class VideraCatch(ctk.CTk):
                 codigo, mensaje = 1, "No se pudo mover el archivo a la carpeta de destino."
         self.descargando = False
         self._bloquear_busqueda(False)
+        self._pintar_fila_seg()
+        self._pintar_vista()
         self.progreso.stop()
         self.progreso.configure(mode="determinate")
         self.b_descargar.configure(text=self._texto_boton(),
@@ -3217,12 +4304,14 @@ class VideraCatch(ctk.CTk):
                 elif tipo == "thumb":
                     self._mostrar_thumb(msg[1], msg[2])
                 elif tipo == "prev_prog" and msg[1] == self.preview_url and not self.preview_path:
-                    self.pantalla.cargando(True, f"{msg[2]:.0f}%")
+                    if self.editando:
+                        self._carga(msg[2])
                 elif tipo == "prev_fin":
                     self._preview_lista(*msg[1:])
                 elif tipo == "tira" and msg[1] == self.preview_url:
                     self.linea.set_tira(msg[2])
-                elif tipo == "frame" and msg[1] == self.preview_path and not self.repro:
+                elif (tipo == "frame" and not self.repro and msg[1] in
+                      (self.preview_path, self._frame_url and self._frame_url[0])):
                     self.pantalla.mostrar(msg[2])
                 elif tipo == "info_error" and msg[1] == self._info_url:
                     self._info_url = None
@@ -3248,6 +4337,10 @@ class VideraCatch(ctk.CTk):
                 pass
         self._parar()
         self._parar_escucha()
+        self._ocultar_sug()
+        self._cerrar_menu_ed()
+        if self._siguiendo is not None:
+            self._siguiendo.set()
         if self._audio_proc:
             matar_arbol(self._audio_proc)
         self._cancelar_preview()

@@ -6,13 +6,29 @@ Buscar y descargar
   2. En la lista, tocá "Descargar" en el video o la canción que quieras.
   3. Elegí calidad y formato (o activá "Solo audio") y tocá "Descargar".
 
+Vista previa
+  Al abrir un video o una canción se ve / escucha enseguida, desde
+  internet (no se baja nada). ▶ lo reproduce y la barra lo adelanta.
+  Si solo lo querés bajar, tocá "Descargar" directamente.
+  El menú al lado de "Editar" cambia la calidad para ver (HD de entrada).
+
 Recortar
-  1. El editor se prepara solo. Si no tocás nada, se descarga completo.
+  1. Tocá "Editar" (debajo del reproductor): se abre el editor. Primero
+     una barra muestra cómo se prepara; después aparece el corte y, en
+     video, el encuadre y el seguimiento. "← Vista previa" vuelve.
   2. En la línea de tiempo, arrastrá las manijas para marcar inicio y fin.
      Con − / + o la rueda del mouse hacés zoom en audios largos.
   3. ▶ (o la barra espaciadora) reproduce la selección con sonido.
      Teclas I y O: marcar inicio / fin en la posición del cabezal.
   4. Tocá "Descargar recorte".
+
+Vertical que sigue algo
+  1. En el menú de encuadre elegí "9:16 · Celular" (o 1:1, 4:5…).
+  2. Tocá "Seguir algo" y marcá en el video a la persona u objeto.
+  3. El encuadre lo sigue solo. Si es una persona, la reconoce por su
+     ropa cuando algo la tapa un momento. Se detiene en los cambios de plano:
+     poné el cabezal ahí y volvé a marcarlo. Para corregir, mové el
+     encuadre a mano en ese momento.
 
 Cuenta de YouTube (opcional)
   El botón "Iniciar sesión" usa la sesión de tu navegador: con YouTube
@@ -21,7 +37,8 @@ Cuenta de YouTube (opcional)
 
 Importante
   - Dejá todos estos archivos juntos en la misma carpeta:
-      VideraCatch.exe, yt-dlp.exe, ffmpeg.exe, ffprobe.exe, deno.exe
+      VideraCatch.exe, la carpeta _internal, yt-dlp.exe, ffmpeg.exe,
+      ffprobe.exe y deno.exe
   - No lo pongas en "Archivos de programa": el botón "yt-dlp"
     necesita poder escribir en esta carpeta.
   - Si un video deja de descargar, tocá el botón "yt-dlp" para actualizarlo.

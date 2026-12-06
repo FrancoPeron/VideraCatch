@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Compilar con:  py -m PyInstaller VideraCatch.spec --noconfirm
-# El .exe resultante necesita al lado: yt-dlp.exe, ffmpeg.exe, ffprobe.exe y deno.exe
+# Sale en carpeta (dist/VideraCatch: el .exe + _internal): OpenCV pesa mucho y en un solo .exe
+# se descomprimiría en cada arranque. Necesita al lado: yt-dlp.exe, ffmpeg.exe, ffprobe.exe y deno.exe
 from PyInstaller.utils.hooks import collect_data_files
 
 a = Analysis(
@@ -10,23 +11,26 @@ a = Analysis(
     datas=collect_data_files('customtkinter') + [
         ('assets/wordmark.png', 'assets'),
         ('assets/videracatch.ico', 'assets'),
+        ('assets/vittrack.onnx', 'assets'),          # red de seguimiento (OpenCV Zoo, Apache 2.0)
+        ('assets/nanodet.onnx', 'assets'),           # detector de personas (OpenCV Zoo, Apache 2.0)
     ],
     hiddenimports=['PIL._tkinter_finder'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['numpy'],
+    excludes=[],
     noarchive=False,
     optimize=0,
 )
+# OpenCV trae su propio ffmpeg para leer video (40 MB): no se usa, los cuadros los lee nuestro ffmpeg
+a.binaries = [b for b in a.binaries if 'opencv_videoio_ffmpeg' not in b[0]]
 pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='VideraCatch',
     icon='assets/videracatch.ico',
     debug=False,
@@ -41,4 +45,14 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name='VideraCatch',
 )
