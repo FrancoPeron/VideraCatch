@@ -52,14 +52,13 @@ TEMP_RAIZ = os.path.join(tempfile.gettempdir(), APP)
 TEMP_DIR = os.path.join(TEMP_RAIZ, str(os.getpid()))
 
 
-def carpeta_descargas():
-    """La carpeta «Descargas» real de Windows (aunque el usuario la haya movido)."""
+def _carpeta_conocida(guid_txt, defecto):
+    """Ruta real de una carpeta de Windows (aunque el usuario la haya movido)."""
     if os.name == "nt":
         try:
             import ctypes
             import uuid
-            guid = ctypes.create_string_buffer(
-                uuid.UUID("{374DE290-123F-4565-9164-39C4925E467B}").bytes_le)
+            guid = ctypes.create_string_buffer(uuid.UUID(guid_txt).bytes_le)
             ruta = ctypes.c_wchar_p()
             if ctypes.windll.shell32.SHGetKnownFolderPath(guid, 0, None, ctypes.byref(ruta)) == 0:
                 valor = ruta.value
@@ -68,7 +67,19 @@ def carpeta_descargas():
                     return valor
         except (OSError, AttributeError, ValueError):
             pass
-    return os.path.join(os.path.expanduser("~"), "Downloads")
+    return defecto
+
+
+def carpeta_videos():
+    """Carpeta «Videos» del usuario: destino por defecto de las descargas."""
+    return _carpeta_conocida("{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
+                             os.path.join(os.path.expanduser("~"), "Videos"))
+
+
+def carpeta_musica():
+    """Carpeta «Música» del usuario: destino por defecto de los audios."""
+    return _carpeta_conocida("{4BD8D571-6D19-48D3-BE97-422220080E43}",
+                             os.path.join(os.path.expanduser("~"), "Music"))
 
 
 def cargar_config():

@@ -1,23 +1,29 @@
-VideraCatch — descargá videos de YouTube y recortalos con un editor visual.
+VideraCatch — buscá y descargá videos y música de YouTube, YouTube Music y SoundCloud,
+y recortalos con un editor visual.
 
-Descargar
-  1. Abrí VideraCatch.exe y pegá el link (o tocá "Pegar").
-  2. Elegí calidad y formato, y tocá "Descargar".
+Buscar y descargar
+  1. Abrí VideraCatch.exe y escribí lo que buscás arriba (o pegá un link).
+  2. En la lista, tocá "Descargar" en el video o la canción que quieras.
+  3. Elegí calidad y formato (o activá "Solo audio") y tocá "Descargar".
 
 Recortar
-  1. Al pegar el link se prepara solo el editor con una vista previa liviana.
-     Si no tocás nada, se descarga el video completo.
-  2. En la línea de tiempo, arrastrá las manijas amarillas para marcar inicio y fin.
-     Hacé clic en cualquier punto para mover el cabezal y ver ese fotograma.
+  1. El editor se prepara solo. Si no tocás nada, se descarga completo.
+  2. En la línea de tiempo, arrastrá las manijas para marcar inicio y fin.
+     Con − / + o la rueda del mouse hacés zoom en audios largos.
   3. ▶ (o la barra espaciadora) reproduce la selección con sonido.
      Teclas I y O: marcar inicio / fin en la posición del cabezal.
   4. Tocá "Descargar recorte".
 
+Cuenta de YouTube (opcional)
+  El botón "Iniciar sesión" usa la sesión de tu navegador: con YouTube
+  Premium el audio sale en mejor calidad, y podés bajar videos con
+  restricción de edad. La app no ve tu contraseña.
+
 Importante
   - Dejá todos estos archivos juntos en la misma carpeta:
       VideraCatch.exe, yt-dlp.exe, ffmpeg.exe, ffprobe.exe, deno.exe
-  - No lo pongas en "Archivos de programa": el botón "Actualizar yt-dlp"
+  - No lo pongas en "Archivos de programa": el botón "yt-dlp"
     necesita poder escribir en esta carpeta.
-  - Si un video deja de descargar, tocá "Actualizar yt-dlp".
+  - Si un video deja de descargar, tocá el botón "yt-dlp" para actualizarlo.
   - La primera vez Windows puede mostrar "Windows protegió su PC":
     tocá "Más información" > "Ejecutar de todas formas".

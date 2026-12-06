@@ -110,3 +110,32 @@ def frame_en(ruta, t, alto=None, rapido=False):
     if not r.stdout:
         return frame_en(ruta, t, alto) if rapido else None
     return Image.open(io.BytesIO(r.stdout)).convert("RGB")
+
+
+def onda(ruta, ancho=None, alto=90, fondo="#111114", color="#c9c9d3"):
+    """Imagen de la onda de sonido de un archivo (picos por columna), para la línea de tiempo.
+    Sin ancho: unas 25 columnas por segundo (entre 1600 y 24000), así el zoom sigue nítido."""
+    from array import array
+
+    from PIL import Image, ImageDraw
+    proc = subprocess.run([FFMPEG, "-v", "error", "-i", ruta, "-vn", "-ac", "1", "-ar", "4000",
+                           "-f", "s16le", "-"], capture_output=True, creationflags=NO_WINDOW, timeout=180)
+    muestras = array("h")
+    muestras.frombytes(proc.stdout[: len(proc.stdout) // 2 * 2])
+    if not muestras:
+        return None
+    if not ancho:
+        ancho = int(min(24000, max(1600, len(muestras) / 4000 * 25)))
+    paso = max(1, len(muestras) // ancho)
+    picos = []
+    for i in range(ancho):
+        trozo = muestras[i * paso:(i + 1) * paso]
+        picos.append(max(max(trozo), -min(trozo)) if trozo else 0)
+    tope = max(picos) or 1
+    img = Image.new("RGB", (ancho, alto), fondo)
+    d = ImageDraw.Draw(img)
+    mitad = alto / 2
+    for x, pico in enumerate(picos):
+        h = max(0.6, (pico / tope) ** 0.85 * (mitad - 4))   # un poco de realce en lo suave
+        d.line([(x, mitad - h), (x, mitad + h)], fill=color)
+    return img

@@ -70,6 +70,32 @@ class Comandos(unittest.TestCase):
         self.assertNotIn("--remux-video", cmd)
         self.assertNotIn("--download-sections", cmd)
 
+    def test_encuadre(self):
+        f = ytdlp.filtro_encuadre((0.25, 0, 0.5, 1))
+        self.assertEqual(f, "crop=w=trunc(iw*0.500000/2)*2:h=trunc(ih*1.000000/2)*2"
+                            ":x=trunc(iw*0.250000):y=trunc(ih*0.000000)")
+        self.assertIn("iw*0.400000", ytdlp.filtro_encuadre((0.6, 0, 0.9, 1)))   # no se pasa del borde
+        cmd = ytdlp.cmd_encuadre("ffmpeg", "a.webm", "b.mp4", (0, 0, 1, 1), "mp4")
+        self.assertIn("libx264", cmd)
+        self.assertEqual(cmd[-1], "b.mp4")
+        self.assertIn("libvpx-vp9", ytdlp.cmd_encuadre("ffmpeg", "a", "b.webm", (0, 0, 1, 1), "webm"))
+        self.assertAlmostEqual(ytdlp.leer_info({"width": 1920, "height": 1080})["aspecto"], 16 / 9)
+
+    def test_calidades(self):
+        data = {"formats": [{"width": 3840, "height": 2026, "vcodec": "vp9"},
+                            {"width": 1280, "height": 676, "vcodec": "avc1"},
+                            {"width": 1080, "height": 1920, "vcodec": "avc1"},    # vertical
+                            {"height": 720, "vcodec": "avc1"},
+                            {"height": None, "vcodec": "none"}, {"height": 90, "vcodec": "avc1"}]}
+        self.assertEqual(ytdlp.leer_info(data)["calidades"],
+                         {"2160p": "2026p", "1080p": "1920p", "720p": "720p"})
+        self.assertEqual(ytdlp.dimensiones_de(data)["2160p"], (3840, 2026))
+        self.assertEqual(ytdlp.medidas_finales(1920, 1080, (0.3, 0, 0.31640625, 1)), (606, 1080))
+        self.assertEqual(ytdlp.medidas_finales(1920, 1080, None), (1920, 1080))
+        self.assertEqual(ytdlp.selector_calidad("720p"), "bv*[height<=720]+ba/b[height<=720]")
+        self.assertEqual(ytdlp.selector_calidad("Solo audio"), "ba/b")
+        self.assertEqual(ytdlp.selector_calidad("Mejor calidad"), "bv*+ba/b")   # config vieja
+
     def test_progreso(self):
         self.assertEqual(ytdlp.leer_progreso("PROG  45.3%|1.2MiB/s|00:10"), (45.3, "1.2MiB/s", "00:10"))
         self.assertIsNone(ytdlp.leer_progreso("[youtube] algo"))
@@ -82,6 +108,50 @@ class Comandos(unittest.TestCase):
         self.assertEqual(i["duracion"], 61.0)
         self.assertEqual(i["thumb"], "https://i.ytimg.com/vi/abc/123/hqdefault.jpg")
         self.assertIsNone(ytdlp.leer_info({"duration": None})["duracion"])
+
+
+class AudioMusica(unittest.TestCase):
+    def tearDown(self):
+        ytdlp.set_cookies(None)
+
+    def test_metadatos_y_portada(self):
+        mp3 = ytdlp.cmd_descarga(["u"], "p", ytdlp.SOLO_AUDIO, "mp3")
+        self.assertIn("--embed-metadata", mp3)
+        self.assertIn("--embed-thumbnail", mp3)
+        wav = ytdlp.cmd_descarga(["u"], "p", ytdlp.SOLO_AUDIO, "wav")
+        self.assertIn("--embed-metadata", wav)
+        self.assertNotIn("--embed-thumbnail", wav)          # WAV no admite portada
+        video = ytdlp.cmd_descarga(["u"], "p", "1080p", "mp4")
+        self.assertNotIn("--embed-thumbnail", video)
+
+    def test_cookies(self):
+        self.assertNotIn("--cookies-from-browser", ytdlp.cmd_info("u"))
+        ytdlp.set_cookies("Firefox")
+        cmd = ytdlp.cmd_info("u")
+        self.assertEqual(cmd[cmd.index("--cookies-from-browser") + 1], "firefox")
+        ytdlp.set_cookies("Ninguna")
+        self.assertNotIn("--cookies-from-browser", ytdlp.cmd_info("u"))
+        self.assertTrue(ytdlp.es_error_cookies("ERROR: Could not copy Chrome cookie database"))
+        self.assertFalse(ytdlp.es_error_cookies("ERROR: Video unavailable"))
+
+    def test_mp3_igual_al_original(self):
+        for abr, esperado in ((259, 256), (129, 128), (160, 160), (48, 96)):
+            ops = ytdlp.opciones_audio([{"codec": "opus", "abr": abr}])
+            mp3 = next(o for o in ops if o["ext"] == "mp3")
+            self.assertEqual(mp3["kbps"], esperado, abr)
+            self.assertEqual(mp3["label"], f"MP3 · {esperado} kbps")
+
+
+class Resultados(unittest.TestCase):
+    def test_video_o_audio(self):
+        yt = {"url": "https://www.youtube.com/watch?v=x", "fuente": "YouTube"}
+        ytm = {"url": "https://music.youtube.com/watch?v=x", "fuente": "YouTube Music"}
+        sc = {"url": "https://soundcloud.com/a/b", "fuente": "SoundCloud"}
+        self.assertTrue(ytdlp.es_video(yt))
+        self.assertFalse(ytdlp.es_video(ytm))
+        self.assertTrue(ytdlp.tiene_video(ytm))
+        self.assertFalse(ytdlp.es_video(sc))
+        self.assertFalse(ytdlp.tiene_video(sc))
 
 
 if __name__ == "__main__":

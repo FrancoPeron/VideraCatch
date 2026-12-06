@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <b>Descargá videos de YouTube y recortá solo la parte que necesitás, con un editor visual.</b><br>
-  Programa de escritorio para Windows · portable · sin instalación
+  <b>Buscá y descargá videos y música de YouTube, YouTube Music y SoundCloud, y recortá solo la parte que necesitás.</b><br>
+  Programa de escritorio para Windows · con instalador o portable
 </p>
 
 ---
@@ -15,16 +15,18 @@
 
 ## Características
 
-- **Descarga en un clic**: pegás el link, elegís calidad y formato y listo.
-- **Editor de recorte visual**: vista previa del video, línea de tiempo con miniaturas y manijas que se arrastran para marcar inicio y fin, como en un editor de video.
-- **Reproducción de la selección con sonido** antes de descargar.
+- **Un solo buscador**: escribí un video, una canción o un artista, o pegá un link. Busca a la vez en **YouTube**, **YouTube Music** y **SoundCloud**, y también acepta links de **Bandcamp**.
+- **Resultados claros**: los videos y las canciones se distinguen a simple vista, con la etiqueta del servicio de cada uno, y cada uno tiene su botón **Descargar**.
+- **Video o solo audio** en la misma pantalla: un interruptor **Solo audio** pasa de un modo al otro.
+- **Editor de recorte visual**: vista previa del video, línea de tiempo con miniaturas (o con la onda de sonido en audio) y manijas para marcar inicio y fin.
+- **Zoom en la línea de tiempo** para conciertos y audios largos.
+- **Pre-escucha** de la canción y reproducción de la selección con sonido antes de descargar.
 - **Corte exacto** siempre: el recorte empieza y termina justo donde marcaste.
-- **Calidades**: mejor disponible, 1080p, 720p, 480p o **solo audio** (mp3, m4a, wav).
-- **Formatos de video**: mp4, mkv, webm.
-- **Vista previa del video** apenas pegás el link: miniatura, título, canal y duración.
-- **Reintentos automáticos** si un servidor de YouTube rechaza la conexión.
+- **Calidad original**: el MP3 se guarda con la tasa de la pista original (hasta 256 kbps con YouTube Premium).
+- **Cuenta de YouTube**: usa la sesión de tu navegador para YouTube Premium y videos con restricciones. La app no ve tu contraseña.
+- **Etiquetas y portada** en los audios.
+- **Colores de acento** a elección.
 - **Actualizar yt-dlp** con un botón cuando YouTube cambia algo.
-- **Portable**: todo vive en una carpeta; no instala nada ni toca el registro.
 - Recuerda la carpeta de destino, la calidad y el formato entre usos.
 
 <p align="center">
@@ -66,29 +68,32 @@ Dejá todos los archivos de la carpeta juntos:
 
 ## Cómo se usa
 
-### Descargar un video completo
+### Buscar y descargar
 
-1. Copiá el link del video y tocá **Pegar** (o pegalo con `Ctrl+V` en la barra de arriba).
-2. Esperá un par de segundos: aparecen la miniatura, el título, el canal y la duración. El nombre del archivo se completa solo con el título; podés cambiarlo.
-3. Elegí **Calidad** y **Formato**.
-4. Revisá la carpeta de destino (**Guardar en…**) o tocá **Cambiar**.
+1. Escribí en la barra de arriba lo que buscás (un video, una canción, un artista) o pegá un link con el botón de **pegar** o con `Ctrl+V`. La búsqueda arranca sola; también podés tocar **Buscar**.
+2. Aparece la lista de resultados. Los videos se ven con su miniatura apaisada y las canciones con su portada cuadrada; la etiqueta de color dice de qué servicio es cada uno.
+3. Tocá **Descargar** en el que quieras. Se abre la vista de descarga con el editor listo.
+4. Elegí **Calidad** y **Formato** (o activá **Solo audio**), revisá el nombre del archivo y la carpeta (**Guardar en…**).
 5. Tocá **Descargar**. La barra muestra el porcentaje, la velocidad y el tiempo restante.
-6. Al terminar, **Abrir** te muestra el archivo en el Explorador.
+6. Al terminar aparece la tarjeta **Descarga completa** con el nombre y el tamaño del archivo: **Abrir** lo reproduce y **Ver en carpeta** lo muestra en el Explorador.
 
-Mientras descarga, el botón pasa a **Cancelar**.
+**← Resultados** vuelve a la lista sin perder la búsqueda. Mientras descarga, el botón pasa a **Cancelar**.
 
 ### Recortar un fragmento
 
-1. Pegá el link como siempre.
-2. El editor de abajo se prepara solo: el programa baja una copia liviana (360p) para editar; en un video de pocos minutos tarda unos segundos. Mientras no muevas las manijas, la selección abarca todo el video y se descarga completo.
+1. Abrí un resultado como siempre.
+2. El editor de abajo se prepara solo: en video baja una copia liviana (360p) para editar; en audio dibuja la onda de sonido. Mientras no muevas las manijas, la selección abarca todo y se descarga completo.
 3. Usá la línea de tiempo:
-   - **Arrastrá las manijas amarillas** para marcar dónde empieza y dónde termina el recorte. Mientras arrastrás, la pantalla muestra ese cuadro exacto. Arriba de la selección ves cuántos segundos dura.
-   - **Hacé clic (o arrastrá) en cualquier punto** para mover el cabezal blanco y ver ese momento del video.
+   - **Arrastrá las manijas** para marcar dónde empieza y dónde termina el recorte. Arriba de la selección ves cuántos segundos dura.
+   - **Hacé clic (o arrastrá) en cualquier punto** para mover el cabezal blanco.
    - **▶** reproduce la selección con sonido.
-   - **Marcar inicio / Marcar fin** ponen la manija donde está el cabezal.
-   - Si preferís, escribí los tiempos en **Desde** y **Hasta** (`1:30`, `1:30.5` o `1:02:03`) y apretá `Enter`.
-4. En el panel, **Se descarga** muestra el tramo elegido y su duración. El botón pasa a **Descargar recorte**. Para volver al video entero, tocá **Usar video completo**.
-5. Tocá **Descargar recorte**. Se descarga **solo ese fragmento**, en la calidad elegida (no el video entero), y el corte cae justo donde marcaste (se recodifican solo los bordes).
+   - **Inicio / Fin** ponen la manija donde está el cabezal, o escribí los tiempos (`1:30`, `1:30.5` o `1:02:03`) y apretá `Enter`.
+4. El botón pasa a **Descargar recorte**. Para volver al video entero, tocá **Usar video completo**.
+5. Tocá **Descargar recorte**. Se descarga **solo ese fragmento**, y el corte cae justo donde marcaste (se recodifican solo los bordes).
+
+#### Zoom
+
+Para audios o videos largos, usá **−** y **+** (a la izquierda de Inicio) o la **rueda del mouse** sobre la línea de tiempo: acerca en el punto donde está el puntero. Con `Shift` + rueda o arrastrando la barrita de abajo te movés por el tramo. Tocá el nivel (por ejemplo `4×`) para volver a ver todo. Mientras reproduce, la vista sigue al cabezal.
 
 #### Atajos del editor
 
@@ -100,16 +105,35 @@ Mientras descarga, el botón pasa a **Cancelar**.
 
 Los atajos no se activan mientras escribís en un campo de texto.
 
-### Solo audio
+### Solo audio y música
 
-Elegí **Calidad → Solo audio** y el formato (`mp3`, `m4a` o `wav`). También funciona con el recorte: sirve para sacar un fragmento de una canción o de un podcast.
+Activá **Solo audio** y elegí el formato (`mp3`, `m4a`, `wav` u «original»). Las canciones de YouTube Music y SoundCloud se abren directamente en audio: la vista muestra la portada en grande con un botón de **play** para escucharla, y la línea de tiempo muestra la onda de sonido.
+
+- **MP3 en la calidad original**: el MP3 se convierte con la misma tasa que tiene la pista (por ejemplo 256 kbps con Premium, 128–160 sin Premium), sin inflarla a 320.
+- **Original**: guarda la pista tal como la entrega el sitio, sin volver a comprimirla. **WAV no es lossless**: es la misma pista descomprimida y ocupa unas 10 veces más.
+- **Etiquetas y portada**: los audios se guardan con título, artista y álbum, y con la tapa en cuadrado (en WAV solo las etiquetas).
+- Si la onda no carga, aparece **Reintentar cargar la onda** encima de la línea de tiempo. Podés descargar igual.
+- **Lossless de verdad** (FLAC): solo comprando el disco, por ejemplo en Bandcamp. VideraCatch no baja de servicios con DRM (Spotify, Deezer, Tidal, Apple Music).
+
+<p align="center">
+  <img src="docs/captura-audio.png" alt="VideraCatch: una canción con su onda de sonido" width="860">
+</p>
+
+### Cuenta de YouTube
+
+El botón **Iniciar sesión** (arriba a la derecha) conecta tu cuenta de YouTube usando la sesión de tu navegador. Sirve para:
+
+- **YouTube Premium**: el audio de YouTube y YouTube Music sale en la mejor calidad (unos 256 kbps).
+- Videos con **restricción de edad**, privados o **solo para miembros** a los que tu cuenta tenga acceso.
+- Que YouTube **bloquee menos** las descargas.
+
+En el menú del botón elegís el navegador (aparecen los que tenés instalados y el predeterminado va primero). Si ese navegador ya tiene la sesión de YouTube iniciada, se usa directamente; si no, se abre la página de inicio de sesión. La app nunca ve tu contraseña. Desde el mismo menú podés cerrar la sesión.
 
 ### Calidades y formatos
 
 | Calidad | Qué baja |
 |---|---|
-| Mejor calidad | La mejor resolución disponible (puede ser 1440p o 4K) |
-| 1080p / 720p / 480p | La mejor resolución que no supere ese límite |
+| 2160p / 1440p / 1080p / 720p… | Esa resolución. La lista muestra solo las que tiene el video y arranca en la más alta |
 | Solo audio | Solo la pista de audio, convertida al formato elegido |
 
 Con **mp4** el programa prefiere códecs compatibles con cualquier reproductor de Windows. **mkv** acepta cualquier combinación de códecs y **webm** es el formato nativo de YouTube.
@@ -121,19 +145,22 @@ El link **Detalles** reemplaza la pantalla por el registro técnico de la descar
 ## Solución de problemas
 
 **"No se pudo leer el video" o "YouTube cambió algo"**
-YouTube cambia seguido y yt-dlp se actualiza para acompañarlo. Tocá **Actualizar yt-dlp** (arriba a la derecha) y probá de nuevo.
+YouTube cambia seguido y yt-dlp se actualiza para acompañarlo. Tocá el botón **yt-dlp** (arriba a la derecha) para actualizarlo y probá de nuevo.
 
 **"El servidor no respondió. Reintentando…"**
 Algunos servidores de YouTube (sobre todo cachés de tu proveedor de internet por IPv6) responden con error 503 o 403. El programa reintenta solo hasta dos veces por IPv4. Si aun así falla, esperá unos minutos y tocá **Descargar** de nuevo.
 
 **El editor dice "No se pudo cargar la vista previa"**
-Podés recortar igual escribiendo los tiempos en **Desde** y **Hasta**. Si pasa con todos los videos, actualizá yt-dlp.
+Podés recortar igual escribiendo los tiempos de **Inicio** y **Fin**. Si pasa con todos los videos, actualizá yt-dlp.
 
 **La reproducción del editor no tiene sonido**
 El sonido de la vista previa usa el reproductor de Windows; revisá el volumen y el dispositivo de salida. El archivo descargado no se ve afectado.
 
+**La onda de sonido no aparece**
+Tocá **Reintentar cargar la onda** sobre la línea de tiempo. Si sigue sin aparecer, podés descargar igual.
+
 **¿Dónde quedan las preferencias?**
-En `%APPDATA%\VideraCatch\config.json`. La copia de vista previa del editor se guarda en la carpeta temporal de Windows y se borra al cerrar el programa.
+En `%APPDATA%\VideraCatch\config.json` (y las cookies de la sesión de YouTube, si la conectaste, en la misma carpeta). La copia de vista previa del editor se guarda en la carpeta temporal de Windows y se borra al cerrar el programa.
 
 ## Compilar desde el código
 
@@ -185,8 +212,11 @@ py assets/make_logo.py
 ```
 main.py               Punto de entrada
 videracatch/
-  app.py              Ventana principal: info, editor y descargas
-  widgets.py          Pantalla del reproductor y línea de tiempo
+  app.py              Ventana principal: búsqueda, editor y descargas
+  audio.py            Lista de resultados y pre-escucha
+  cuenta.py           Sesión de YouTube (navegadores, cookies, datos de la cuenta)
+  iconos.py           Íconos, logos de servicios e ilustraciones (PIL)
+  widgets.py          Pantalla del reproductor, línea de tiempo y tooltips
   player.py           Reproducción de la vista previa (video + audio)
   ytdlp.py            Armado de comandos de yt-dlp y lectura de su salida
   utils.py            Tiempos, nombres de archivo, ffmpeg

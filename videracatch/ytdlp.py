@@ -1,17 +1,84 @@
 """Armado de comandos de yt-dlp y lectura de su salida."""
 
+import itertools
+import os
 import re
+import shutil
+import urllib.parse
 
-from .config import FFMPEG_DIR, JS_ARGS, YTDLP
+from .config import FFMPEG_DIR, JS_ARGS, TEMP_DIR, YTDLP
 
-CALIDADES = {
-    "Mejor calidad": "bv*+ba/b",
-    "1080p": "bv*[height<=1080]+ba/b[height<=1080]",
-    "720p": "bv*[height<=720]+ba/b[height<=720]",
-    "480p": "bv*[height<=480]+ba/b[height<=480]",
-    "Solo audio": "ba/b",
-}
+SOLO_AUDIO = "Solo audio"
+# Lista mientras no hay video cargado; al leerlo se reemplaza por las que tiene de verdad
+CALIDADES_BASE = ["2160p", "1440p", "1080p", "720p", "480p", "360p", SOLO_AUDIO]
+
+
+def selector_calidad(calidad):
+    """«1080p» -> el mejor video de hasta 1080 de alto + el mejor audio."""
+    if calidad == SOLO_AUDIO:
+        return "ba/b"
+    m = re.match(r"(\d+)p", calidad or "")
+    if not m:
+        return "bv*+ba/b"
+    h = m.group(1)
+    return f"bv*[height<={h}]+ba/b[height<={h}]"
+
+
+# Escalones estándar: (lado largo, lado corto) de cada calidad
+_ESCALONES = [(7680, 4320), (5120, 2880), (3840, 2160), (2560, 1440), (1920, 1080),
+              (1280, 720), (854, 480), (640, 360), (426, 240), (256, 144)]
+
+
+def _escalon(w, h):
+    """Nombre estándar de una resolución, como lo muestra YouTube: 3840×2026 -> '2160p'."""
+    largo, corto = (max(w, h), min(w, h)) if w else (None, h)
+    for lado_l, lado_c in _ESCALONES:
+        if corto >= lado_c * 0.9 or (largo and largo >= lado_l * 0.9):
+            return f"{lado_c}p"
+    return None
+
+
+def dimensiones_de(data):
+    """Medidas reales de cada calidad, de mayor a menor: {'2160p': (3840, 2026), …}.
+    El ancho es None si yt-dlp no lo informa."""
+    dims = {}
+    for f in data.get("formats") or []:
+        h, w = f.get("height"), f.get("width")
+        if not isinstance(h, (int, float)) or h < 100 or f.get("vcodec") in (None, "none"):
+            continue
+        w = int(w) if isinstance(w, (int, float)) and w > 0 else None
+        nombre = _escalon(w, h)
+        if nombre and (nombre not in dims or h > dims[nombre][1]):
+            dims[nombre] = (w, int(h))
+    orden = sorted(dims, key=lambda n: int(n[:-1]), reverse=True)
+    return {n: dims[n] for n in orden}
+
+
+def calidades_de(data):
+    """Calidades del video, de mayor a menor: {'2160p': '2026p', '1440p': '1350p', …}.
+    La clave es el nombre que se muestra; el valor, la altura real que se pide a yt-dlp."""
+    return {n: f"{h}p" for n, (_w, h) in dimensiones_de(data).items()}
+
+
+def medidas_finales(w, h, rect):
+    """Medidas del video después del encuadre (mismo cálculo que el filtro de ffmpeg).
+    `rect` = (x, y, ancho, alto) en 0..1, o None."""
+    if not rect or not w or not h:
+        return w, h
+    return int(w * rect[2] / 2) * 2, int(h * rect[3] / 2) * 2
+
+
 FORMATOS_VIDEO = ["mp4", "mkv", "webm"]
+
+# Encuadre: relación ancho/alto del recorte de imagen (None = sin recortar)
+ENCUADRES = {
+    "Original": None,
+    "9:16 · Celular": 9 / 16,
+    "1:1 · Cuadrado": 1.0,
+    "4:5 · Vertical": 4 / 5,
+    "16:9 · Ancho": 16 / 9,
+    "Libre": "libre",
+}
 FORMATOS_AUDIO = ["mp3", "m4a", "wav"]
 
 PISTAS_DESACTUALIZADO = ("needs to be reloaded", "Requested format is not available",
@@ -26,15 +93,149 @@ PROG_TEMPLATE = ("download:PROG %(progress._percent_str)s|%(progress._speed_str)
                  "|%(progress._eta_str)s")
 
 
-def formatos_para(calidad):
-    return FORMATOS_AUDIO if calidad == "Solo audio" else FORMATOS_VIDEO
+# ── Audio: calidades reales ───────────────────────────────────────────────
+
+_EXT_CODEC = {"aac": "m4a", "opus": "opus", "mp3": "mp3", "vorbis": "ogg", "flac": "flac"}
+_SEL_CODEC = {"aac": "mp4a", "opus": "opus", "mp3": "mp3", "vorbis": "vorbis", "flac": "flac"}
+_MP3_KBPS = (96, 112, 128, 160, 192, 224, 256, 320)
+
+
+def _codec(acodec):
+    a = (acodec or "").lower()
+    if a.startswith("mp4a") or a == "aac":
+        return "aac"
+    for c in ("opus", "mp3", "vorbis", "flac"):
+        if a.startswith(c):
+            return c
+    return None
+
+
+def audios_de(data):
+    """Pistas de audio que ofrece el tema/video, de mejor a peor: [{'codec': 'aac', 'abr': 160}, …]."""
+    mejores = {}
+    for f in data.get("formats") or []:
+        if f.get("vcodec") not in (None, "none"):
+            continue                              # solo pistas de audio sueltas
+        codec = _codec(f.get("acodec") or f.get("ext"))
+        abr = f.get("abr") or f.get("tbr")
+        if not codec or not isinstance(abr, (int, float)) or abr <= 0:
+            continue
+        mejores[codec] = max(mejores.get(codec, 0), round(abr))
+    return sorted(({"codec": c, "abr": a} for c, a in mejores.items()), key=lambda x: -x["abr"])
+
+
+def _op(label, ext, selector="ba/b", kbps=None, calidad=""):
+    return {"label": label, "ext": ext, "selector": selector, "kbps": kbps, "calidad": calidad}
+
+
+def opciones_audio(audios):
+    """Formatos de salida con la calidad real que va a tener el archivo.
+    «original» = se guarda la pista tal cual viene (sin volver a comprimir)."""
+    if not audios:
+        return [_op("MP3", "mp3"), _op("M4A", "m4a"), _op("WAV", "wav")]
+    mejor = audios[0]
+    por_codec = {a["codec"]: a["abr"] for a in audios}
+    ext_mejor = _EXT_CODEC[mejor["codec"]]
+    ops = [_op(f"{ext_mejor.upper()} · {mejor['abr']} kbps · original", ext_mejor,
+               f"ba[acodec^={_SEL_CODEC[mejor['codec']]}]/ba/b", None, f"{mejor['abr']} kbps")]
+    if ext_mejor != "mp3":
+        if "mp3" in por_codec:
+            k = por_codec["mp3"]
+            ops.append(_op(f"MP3 · {k} kbps · original", "mp3", "ba[acodec^=mp3]/ba/b", None, f"{k} kbps"))
+        else:                                     # misma calidad que el original (259 -> 256, no 320)
+            k = min(_MP3_KBPS, key=lambda x: abs(x - mejor["abr"]))
+            ops.append(_op(f"MP3 · {k} kbps", "mp3", "ba/b", k, f"{k} kbps"))
+    if ext_mejor != "m4a":
+        if "aac" in por_codec:
+            k = por_codec["aac"]
+            ops.append(_op(f"M4A · {k} kbps · original", "m4a", "ba[acodec^=mp4a]/ba/b", None, f"{k} kbps"))
+        else:
+            k = max(96, round(mejor["abr"] / 32) * 32)
+            ops.append(_op(f"M4A · {k} kbps", "m4a", "ba/b", k, f"{k} kbps"))
+    ops.append(_op("WAV · sin compresión", "wav", "ba/b", None, "1411 kbps (PCM)"))
+    return ops
+
+
+# Navegadores de los que se pueden leer las cookies (YouTube Premium -> audio AAC 256 kbps)
+COOKIES = None          # navegador elegido ("firefox", "chrome"…) o None
+
+
+def set_cookies(navegador):
+    global COOKIES
+    nav = (navegador or "").strip().lower()
+    COOKIES = nav if nav and nav != "ninguna" else None
+
+
+ARCHIVO_COOKIES = None  # cookies exportadas al iniciar sesión (tienen prioridad sobre el navegador)
+_copias = itertools.count(1)
+
+
+PERFIL_NAVEGADOR = None  # perfil tipo Firefox con la sesión (se lee directo, siempre al día)
+
+
+def set_perfil_navegador(perfil):
+    global PERFIL_NAVEGADOR
+    PERFIL_NAVEGADOR = perfil if perfil and os.path.isdir(perfil) else None
+
+
+def set_archivo_cookies(ruta):
+    global ARCHIVO_COOKIES
+    ARCHIVO_COOKIES = ruta if ruta and os.path.isfile(ruta) else None
+
+
+def _cookies_args():
+    """yt-dlp reescribe el archivo de cookies al terminar: cada proceso usa su propia copia
+    para que dos descargas a la vez no lo pisen."""
+    if PERFIL_NAVEGADOR:
+        return ["--cookies-from-browser", f"firefox:{PERFIL_NAVEGADOR}::none"]   # sin contenedores
+    if ARCHIVO_COOKIES and os.path.isfile(ARCHIVO_COOKIES):
+        os.makedirs(TEMP_DIR, exist_ok=True)
+        copia = os.path.join(TEMP_DIR, f"cookies_{next(_copias)}.txt")
+        try:
+            shutil.copyfile(ARCHIVO_COOKIES, copia)
+            return ["--cookies", copia]
+        except OSError:
+            pass
+    if COOKIES:
+        return ["--cookies-from-browser", COOKIES]
+    return []
+
+
+def tiene_cookies(cmd):
+    return "--cookies-from-browser" in cmd or "--cookies" in cmd
+
+
+def es_error_cookies(texto):
+    t = (texto or "").lower()
+    return "cookie" in t and any(k in t for k in ("could not", "failed", "decrypt", "copy", "permission"))
+
+
+def sin_cookies(cmd):
+    """El mismo comando sin cookies (para SoundCloud, o si la sesión falla)."""
+    for opcion in ("--cookies-from-browser", "--cookies"):
+        if opcion in cmd:
+            i = cmd.index(opcion)
+            cmd = cmd[:i] + cmd[i + 2:]
+    return cmd
+
+
+def para_youtube(url="", fuente=""):
+    """True si el pedido es de YouTube / YouTube Music (lo único que usa la sesión del navegador)."""
+    return fuente in ("YouTube", "YouTube Music") or es_youtube(url or "")
 
 
 def _base(ipv4):
     cmd = [YTDLP, *JS_ARGS, "--no-playlist"]
+    cmd += _cookies_args()
     if ipv4:
         cmd.append("--force-ipv4")
     return cmd
+
+
+# Portada cuadrada (recorta el centro: saca las barras de las miniaturas de YouTube)
+_PORTADA_CUADRADA = ("ThumbnailsConvertor+ffmpeg_o:-c:v mjpeg -vf "
+                     "crop=\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\"")
+_SIN_PORTADA = ("wav",)          # formatos donde no se puede incrustar imagen
 
 
 def _ffmpeg():
@@ -59,13 +260,21 @@ def cmd_preview(origen, destino, ipv4=False):
             + _ffmpeg() + origen)
 
 
-def cmd_descarga(origen, plantilla, calidad, formato, ipv4=False, seccion=None):
+def cmd_descarga(origen, plantilla, calidad, formato, ipv4=False, seccion=None, opcion_audio=None):
+    """`opcion_audio`: una entrada de opciones_audio() (elige la pista y la tasa de compresión)."""
+    selector = opcion_audio["selector"] if calidad == SOLO_AUDIO and opcion_audio else selector_calidad(calidad)
     cmd = _base(ipv4) + ["--newline", "--no-mtime", "--no-quiet",
-                         "-f", CALIDADES[calidad], "-o", plantilla,
+                         "-f", selector, "-o", plantilla,
                          "--progress-template", PROG_TEMPLATE,
                          "--print", "after_move:FILE %(filepath)s"] + _ffmpeg()
-    if calidad == "Solo audio":
-        cmd += ["-x", "--audio-format", formato, "--audio-quality", "0"]
+    if calidad == SOLO_AUDIO:
+        kbps = opcion_audio.get("kbps") if opcion_audio else None
+        # Con «original» yt-dlp solo cambia el contenedor; si no, comprime a la tasa elegida
+        nombre = {"ogg": "vorbis"}.get(formato, formato)     # yt-dlp llama «vorbis» al .ogg
+        cmd += ["-x", "--audio-format", nombre, "--audio-quality", f"{kbps}K" if kbps else "0",
+                "--embed-metadata"]                  # título, artista, álbum, año…
+        if formato not in _SIN_PORTADA:
+            cmd += ["--embed-thumbnail", "--convert-thumbnails", "jpg", "--ppa", _PORTADA_CUADRADA]
     else:
         # --remux-video garantiza la extensión elegida aunque el formato venga en un solo archivo
         cmd += ["--merge-output-format", formato, "--remux-video", formato]
@@ -96,7 +305,169 @@ def leer_info(data):
         "canal": data.get("uploader") or data.get("channel") or "",
         "thumb": thumb,
         "id": vid,
+        "aspecto": _aspecto(data),
+        "calidades": calidades_de(data),          # dict: nombre visible -> altura real
+        "dimensiones": dimensiones_de(data),      # dict: nombre visible -> (ancho, alto)
+        "audios": audios_de(data),
     }
+
+
+def _aspecto(data):
+    try:
+        w, h = float(data.get("width") or 0), float(data.get("height") or 0)
+        return w / h if w > 0 and h > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def filtro_encuadre(rect):
+    """Filtro de ffmpeg que recorta el rectángulo `rect` = (x, y, ancho, alto) en 0..1.
+    Medidas pares (x264); x + ancho nunca se pasa del borde porque todo se redondea hacia abajo."""
+    x, y, w, h = (min(1.0, max(0.0, v)) for v in rect)
+    w, h = min(w, 1 - x), min(h, 1 - y)
+    return (f"crop=w=trunc(iw*{w:.6f}/2)*2:h=trunc(ih*{h:.6f}/2)*2"
+            f":x=trunc(iw*{x:.6f}):y=trunc(ih*{y:.6f})")
+
+
+def cmd_encuadre(ffmpeg, entrada, salida, rect, formato):
+    """Recorta la imagen del video ya descargado (re-codifica el video, copia el audio)."""
+    if formato == "webm":
+        video = ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1",
+                 "-deadline", "good", "-cpu-used", "4"]
+    else:
+        video = ["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p"]
+    extra = ["-movflags", "+faststart"] if formato == "mp4" else []
+    return ([ffmpeg, "-v", "error", "-y", "-nostats", "-progress", "pipe:1", "-i", entrada,
+             "-map", "0:v:0", "-map", "0:a?", "-vf", filtro_encuadre(rect)]
+            + video + ["-c:a", "copy"] + extra + [salida])
+
+
+# ── Búsqueda de audio ─────────────────────────────────────────────────────
+
+FUENTES_AUDIO = {"SoundCloud": "scsearch", "YouTube": "ytsearch"}
+MAX_RESULTADOS = 10                 # por fuente (se busca en las dos a la vez)
+
+_RUIDO_TITULO = re.compile(
+    r"[\(\[][^\)\]]*(official|oficial|video|v[ií]deo|audio|lyric|letra|visuali[sz]er|hd|4k|mv|"
+    r"clip|remaster)[^\)\]]*[\)\]]", re.I)
+
+
+def es_link(texto):
+    return bool(re.match(r"https?://", texto.strip(), re.I))
+
+
+def es_youtube(url):
+    return bool(re.match(r"https?://([\w-]+\.)?(youtube\.com|youtu\.be)/", url.strip(), re.I))
+
+
+def es_tema_soundcloud(url):
+    """Link de un tema de SoundCloud (no un perfil ni un set)."""
+    m = re.match(r"https?://(?:www\.|m\.)?soundcloud\.com/([^/?#]+)/([^/?#]+)", url.strip(), re.I)
+    return bool(m) and m.group(2).lower() not in ("sets", "tracks", "albums", "likes", "reposts",
+                                                   "popular-tracks", "followers", "following")
+
+
+def es_lista_youtube(url):
+    """Link de una lista de YouTube (no un video suelto que además trae «list=»)."""
+    return es_youtube(url) and ("/playlist" in url or ("list=" in url and "v=" not in url))
+
+
+def limpiar_titulo(titulo):
+    """«Artista - Tema (Official Video) [HD]» -> «Artista - Tema» (para buscarlo en otro sitio)."""
+    t = _RUIDO_TITULO.sub("", titulo)
+    return re.sub(r"\s{2,}", " ", t).strip(" -|·") or titulo
+
+
+def cmd_buscar(consulta, fuente, ipv4=False):
+    """Lista rápida (sin entrar a cada tema): una búsqueda o un link (tema, lista o set)."""
+    consulta = consulta.strip()
+    tope = "50"
+    if es_link(consulta):
+        objetivo = consulta
+    elif fuente == "YouTube Music":           # sección «Canciones» de YouTube Music
+        objetivo = "https://music.youtube.com/search?q=" + urllib.parse.quote_plus(consulta) + "#songs"
+        tope = str(MAX_RESULTADOS)
+    else:
+        objetivo = f"{FUENTES_AUDIO.get(fuente, 'scsearch')}{MAX_RESULTADOS}:{consulta}"
+    return _base(ipv4) + ["--no-warnings", "--flat-playlist", "-J", "--playlist-end", tope, objetivo]
+
+
+def _miniatura(e):
+    """La miniatura más chica que siga viéndose bien (≥ 60 px), o la que haya."""
+    thumbs = [t for t in (e.get("thumbnails") or []) if t.get("url")]
+    medidas = [t for t in thumbs if (t.get("width") or 0) >= 60]
+    if medidas:
+        return min(medidas, key=lambda t: t["width"])["url"]
+    return e.get("thumbnail") or (thumbs[-1]["url"] if thumbs else None)
+
+
+_SOLO_AUDIO_FUENTES = ("soundcloud", "bandcamp", "audiomack", "mixcloud")
+
+
+def tiene_video(pista):
+    """False para servicios que son solo audio (SoundCloud, Bandcamp…)."""
+    f = (pista.get("fuente") or "").lower()
+    u = (pista.get("url") or "").lower()
+    return not any(k in f or k in u for k in _SOLO_AUDIO_FUENTES)
+
+
+def es_video(pista):
+    """Resultado que se abre en la vista Video (un video de YouTube u otro sitio de video);
+    YouTube Music y los servicios de audio van a la vista Audio."""
+    return tiene_video(pista) and pista.get("fuente") != "YouTube Music" and "music.youtube" not in (
+        pista.get("url") or "")
+
+
+def leer_resultados(data, fuente=""):
+    """JSON de yt-dlp (búsqueda, lista o un solo tema) -> [{url, titulo, artista, duracion, thumb, fuente}]."""
+    entradas = data.get("entries") if data.get("_type") == "playlist" else [data]
+    pistas = []
+    for e in entradas or []:
+        if not isinstance(e, dict):
+            continue
+        url = e.get("webpage_url") or e.get("url")
+        if not url:
+            continue
+        try:
+            dur = float(e.get("duration") or 0) or None
+        except (TypeError, ValueError):
+            dur = None
+        clave = (e.get("ie_key") or e.get("extractor_key") or "").lower()
+        if "music.youtube" in url:
+            origen = "YouTube Music"
+        elif "soundcloud" in clave or "soundcloud" in url:
+            origen = "SoundCloud"
+        elif "youtu" in clave or "youtu" in url:
+            origen = "YouTube"
+        else:
+            origen = fuente or (e.get("ie_key") or "")
+        thumb = _miniatura(e)
+        if not thumb and origen.startswith("YouTube") and e.get("id"):
+            thumb = f"https://i.ytimg.com/vi/{e['id']}/hqdefault.jpg"
+        pistas.append({
+            "url": url,
+            "titulo": e.get("title") or e.get("track") or url,
+            "artista": e.get("artist") or e.get("uploader") or e.get("channel") or "",
+            "duracion": dur,
+            "thumb": thumb,
+            "fuente": origen,
+        })
+    return pistas
+
+
+def cmd_audio_editor(origen, destino, ipv4=False):
+    """Baja la pista de audio tal cual (para dibujar la onda y escucharla en el editor)."""
+    return (_base(ipv4)
+            + ["--newline", "--no-part", "--no-warnings", "--progress", "-f", "ba[protocol^=http]/ba/b",
+               "-o", destino, "--print", "after_move:FILE %(filepath)s",
+               "--progress-template", PROG_TEMPLATE]
+            + _ffmpeg() + origen)
+
+
+def cmd_escucha(url, ipv4=False):
+    """yt-dlp manda el audio a la salida estándar (para la pre-escucha)."""
+    return (_base(ipv4) + ["--no-warnings", "-q", "--no-part", "-f", "ba[protocol^=http]/ba/b", "-o", "-"]
+            + _ffmpeg() + [url])
 
 
 def leer_progreso(linea):

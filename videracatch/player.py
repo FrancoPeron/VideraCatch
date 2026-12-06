@@ -104,3 +104,135 @@ class Reproduccion:
                     p.kill()
                 except OSError:
                     pass
+
+
+class PreEscucha:
+    """Escucha previa de un tema: yt-dlp baja el audio por la salida estándar, ffmpeg toma un
+    tramo y lo deja en WAV, y Windows lo reproduce. Los avisos llegan desde otro hilo."""
+
+    DURACION = 30
+
+    def __init__(self, cmd_ytdlp, desde, al_sonar, al_error):
+        self.desde = max(0.0, desde)
+        self.inicio = None                 # perf_counter() cuando empezó a sonar
+        self.sonando = False
+        self._parado = False
+        self._procs = []
+        self._cmd = cmd_ytdlp
+        self._al_sonar, self._al_error = al_sonar, al_error
+        self.wav = os.path.join(TEMP_DIR, f"escucha_{next(_contador) % 4}.wav")
+        threading.Thread(target=self._correr, daemon=True).start()
+
+    def _correr(self):
+        try:
+            dl = subprocess.Popen(self._cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  creationflags=NO_WINDOW)
+            ff = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-i", "-", "-ss", f"{self.desde:.2f}",
+                                   "-t", str(self.DURACION), "-vn", "-ac", "2", "-ar", "44100",
+                                   "-c:a", "pcm_s16le", self.wav],
+                                  stdin=dl.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  creationflags=NO_WINDOW)
+            dl.stdout.close()                  # ffmpeg es el único lector: al terminar, corta yt-dlp
+            self._procs = [dl, ff]
+            if self._parado:
+                self._matar()
+                return
+            ok = ff.wait(timeout=180) == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        self._matar()
+        if self._parado:
+            return
+        if not ok or not winsound or not os.path.isfile(self.wav) or os.path.getsize(self.wav) < 1000:
+            self._al_error()
+            return
+        with _audio_lock:
+            if self._parado:
+                return
+            winsound.PlaySound(self.wav, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            self.inicio = time.perf_counter()
+            self.sonando = True
+        self._al_sonar()
+
+    def progreso(self):
+        """0 a 1 mientras suena; 1 o más cuando terminó."""
+        if not self.inicio:
+            return 0.0
+        return (time.perf_counter() - self.inicio) / self.DURACION
+
+    def _matar(self):
+        for p in self._procs:
+            if p.poll() is None:
+                try:
+                    p.kill()
+                except OSError:
+                    pass
+
+    def parar(self):
+        self._parado = True
+        self._matar()
+        with _audio_lock:
+            if self.sonando and winsound:
+                try:
+                    winsound.PlaySound(None, 0)
+                except RuntimeError:
+                    pass
+            self.sonando = False
+
+
+class ReproduccionAudio:
+    """Reproduce un tramo de un archivo de audio local (editor de la pestaña Audio).
+    Extrae el tramo a WAV (rápido, es local) y lo reproduce Windows; la posición se mide con el reloj."""
+
+    def __init__(self, ruta, t0, t1):
+        self.t0, self.t1 = t0, t1
+        self.inicio = None
+        self.fallo = False
+        self._parado = False
+        self._proc = None
+        self.wav = os.path.join(TEMP_DIR, f"audio_{next(_contador) % 4}.wav")
+        self._args = [FFMPEG, "-v", "error", "-y", "-ss", f"{t0:.3f}", "-i", ruta,
+                      "-t", f"{min(max(0.1, t1 - t0), MAX_AUDIO_PREVIEW):.3f}", "-vn", "-ac", "2",
+                      "-ar", "44100", "-c:a", "pcm_s16le", self.wav]
+        threading.Thread(target=self._correr, daemon=True).start()
+
+    def _correr(self):
+        try:
+            self._proc = subprocess.Popen(self._args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                          creationflags=NO_WINDOW)
+            ok = self._proc.wait(timeout=60) == 0 and os.path.isfile(self.wav)
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        if self._parado:
+            return
+        if not ok or not winsound:
+            self.fallo = True
+            return
+        with _audio_lock:
+            if self._parado:
+                return
+            winsound.PlaySound(self.wav, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            self.inicio = time.perf_counter()
+
+    def posicion(self):
+        if self.inicio is None:
+            return self.t0
+        return min(self.t1, self.t0 + time.perf_counter() - self.inicio)
+
+    @property
+    def terminado(self):
+        return self.fallo or (self.inicio is not None and self.posicion() >= self.t1)
+
+    def parar(self):
+        with _audio_lock:
+            self._parado = True
+            if winsound and self.inicio is not None:
+                try:
+                    winsound.PlaySound(None, 0)
+                except RuntimeError:
+                    pass
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.kill()
+            except OSError:
+                pass
