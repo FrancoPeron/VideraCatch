@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import hashlib
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from tkinter import filedialog
@@ -21,7 +22,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk
 from . import cuenta
 from . import theme as tema
 from . import ytdlp
-from .config import (APP, carpeta_musica, FFMPEG, ICONO, NO_WINDOW, TEMP_DIR, WORDMARK_PNG, YTDLP, cargar_config,
+from .config import (APP, CONFIG_DIR, carpeta_musica, FFMPEG, ICONO, NO_WINDOW, TEMP_DIR, WORDMARK_PNG, YTDLP, cargar_config,
                      carpeta_videos, guardar_config, limpiar_temporales_viejos)
 from .audio import ListaAudio
 from .iconos import icono
@@ -86,6 +87,9 @@ class VideraCatch(ctk.CTk):
         self.modo = "video"
         self.vista = "buscar"             # «buscar» (resultados) o «descarga» (Video / Audio)
         self._item = None                 # resultado elegido para descargar
+        self._historial = [h for h in self.cfg.get("historial", []) if isinstance(h, dict) and h.get("archivo")]
+        self._panel_hist = None
+        self._desc_meta = None
         self._busqueda_job = None
         self._ultima_consulta = ""
         self._carpetas = {"video": self.carpeta,
@@ -248,12 +252,17 @@ class VideraCatch(ctk.CTk):
         # El buscador, único, al lado del logo
         self._construir_barra_url(head).grid(row=0, column=1, sticky="ew", padx=(24, 16))
         self._construir_acentos(head).grid(row=0, column=2, padx=(0, 8))
+        ico = icono("historial", 40, MUTED)
+        self._ico_hist = ctk.CTkImage(ico, ico, size=(17, 17))
+        self.b_hist = self._ghost(head, "", self._alternar_historial, width=40, height=40, image=self._ico_hist)
+        self.b_hist.grid(row=0, column=3, padx=(0, 8))
+        Tooltip(self.b_hist, "Historial de descargas")
         ico = icono("actualizar", 36, MUTED)
         self._ico_update = ctk.CTkImage(ico, ico, size=(15, 15))
         self.b_update = self._ghost(head, "yt-dlp", self._actualizar_ytdlp, width=0, height=40,
                                     image=self._ico_update, compound="left", text_color=MUTED,
                                     font=self.f_small)
-        self.b_update.grid(row=0, column=3)
+        self.b_update.grid(row=0, column=4)
         Tooltip(self.b_update, "Actualizar yt-dlp\n"
                 "yt-dlp es el programa que baja los videos y la música. YouTube y SoundCloud cambian "
                 "seguido y lo rompen: si una búsqueda o descarga empieza a fallar, tocá acá para "
@@ -270,7 +279,7 @@ class VideraCatch(ctk.CTk):
 
         self.b_cuenta = self._ghost(head, "Iniciar sesión", self._click_cuenta, height=40, width=0,
                                     compound="left", anchor="center")
-        self.b_cuenta.grid(row=0, column=4, sticky="e", padx=(8, 0))
+        self.b_cuenta.grid(row=0, column=5, sticky="e", padx=(8, 0))
         Tooltip(self.b_cuenta, self._ayuda_cuenta)
         self._login_cancelar = None
         self._foto_cuenta = None
@@ -813,9 +822,10 @@ class VideraCatch(ctk.CTk):
             res.grid_columnconfigure(k, weight=1, uniform="res")
             t = ctk.CTkLabel(res, text=titulo, font=self.f_small, text_color=FAINT, anchor="w",
                              height=16)
-            t.grid(row=0, column=k, sticky="w")
+            pad = (0, 0 if k == 3 else 10)      # aire entre columnas: los valores no se tocan
+            t.grid(row=0, column=k, sticky="w", padx=pad)
             v = ctk.CTkLabel(res, text="—", font=self.f_label, text_color=TEXT, anchor="w", height=20)
-            v.grid(row=1, column=k, sticky="w")
+            v.grid(row=1, column=k, sticky="w", padx=pad)
             self.l_resultado.append((t, v))
         self._res = res
         self._construir_tarjeta_fin(pie)
@@ -907,7 +917,9 @@ class VideraCatch(ctk.CTk):
         self.tarjeta_fin.grid(row=0, column=0, sticky="ew", pady=(0, 10))
 
     def _ocultar_fin(self):
-        if self.tarjeta_fin.winfo_ismapped():
+        # winfo_manager y no winfo_ismapped: con la vista de resultados al frente la tarjeta
+        # no está «mapeada» pero sigue puesta, y reaparecía al abrir otro tema
+        if self.tarjeta_fin.winfo_manager():
             self.tarjeta_fin.grid_remove()
             self._res.grid()
 
@@ -965,7 +977,7 @@ class VideraCatch(ctk.CTk):
                 calidad_txt = opcion.get("calidad") or "—"
             L = self.linea
             largo = (L.fin - L.ini) if self.duracion else (p["duracion"] if p else None)
-            datos = [("Formato", formato), ("Fuente", p["fuente"] if p else "—"), ("Calidad", calidad_txt),
+            datos = [("Formato", formato), ("Fuente", (p["fuente"].replace("YouTube Music", "YT Music") or "—") if p else "—"), ("Calidad", calidad_txt),
                      ("Duración", fmt_preciso(largo) if largo else "—")]
         elif self.m_calidad.get() == ytdlp.SOLO_AUDIO:
             L = self.linea
@@ -1191,6 +1203,237 @@ class VideraCatch(ctk.CTk):
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
 
+    # ── Historial de descargas ────────────────────────────────────────────
+
+    _HIST_MAX = 100
+    _HIST_DIR = os.path.join(CONFIG_DIR, "historial")
+
+    def _agregar_historial(self, ruta):
+        meta = dict(self._desc_meta or {})
+        if not ruta:
+            return
+        img = meta.pop("_img", None)
+        entrada = {**meta, "archivo": os.path.normpath(ruta), "fecha": time.time(), "miniatura": None}
+        if img is not None:
+            try:
+                os.makedirs(self._HIST_DIR, exist_ok=True)
+                nombre = hashlib.sha1(entrada["archivo"].encode("utf-8")).hexdigest()[:16] + ".jpg"
+                mini = img.convert("RGB")
+                mini.thumbnail((192, 192), Image.LANCZOS)
+                mini.save(os.path.join(self._HIST_DIR, nombre), quality=85)
+                entrada["miniatura"] = nombre
+            except OSError:
+                pass
+        self._historial = [h for h in self._historial if h.get("archivo") != entrada["archivo"]]
+        self._historial.insert(0, entrada)
+        for viejo in self._historial[self._HIST_MAX:]:
+            self._borrar_miniatura(viejo)
+        del self._historial[self._HIST_MAX:]
+        self._guardar()
+
+    def _borrar_miniatura(self, h):
+        if h.get("miniatura"):
+            try:
+                os.remove(os.path.join(self._HIST_DIR, h["miniatura"]))
+            except OSError:
+                pass
+
+    def _borrar_historial(self):
+        for h in self._historial:
+            self._borrar_miniatura(h)
+        self._historial = []
+        self._guardar()
+        self._cerrar_historial()
+        self._alternar_historial()
+
+    @staticmethod
+    def _cuando(t):
+        ahora = time.time()
+        d = ahora - t
+        if d < 60:
+            return "Recién"
+        if d < 3600:
+            return f"Hace {int(d // 60)} min"
+        hoy = time.localtime(ahora)
+        lt = time.localtime(t)
+        hora = time.strftime("%H:%M", lt)
+        if lt.tm_yday == hoy.tm_yday and lt.tm_year == hoy.tm_year:
+            return f"Hoy {hora}"
+        ayer = time.localtime(ahora - 86400)
+        if lt.tm_yday == ayer.tm_yday and lt.tm_year == ayer.tm_year:
+            return f"Ayer {hora}"
+        return time.strftime("%d/%m/%Y", lt)
+
+    def _mini_historial(self, h):
+        """Miniatura de la fila: la guardada, o el ícono del tipo sobre un cuadrito."""
+        s = 2
+        video = h.get("tipo") == "video"
+        ancho, alto = (64, 36) if video else (40, 40)
+        img = None
+        if h.get("miniatura"):
+            try:
+                img = Image.open(os.path.join(self._HIST_DIR, h["miniatura"])).convert("RGB")
+            except OSError:
+                img = None
+        if img is not None:
+            img = ImageOps.fit(img, (ancho * s, alto * s), Image.LANCZOS)
+        else:
+            img = Image.new("RGB", (ancho * s, alto * s), CONTROL)
+            ico = icono("play" if video else "nota", 18 * s, FAINT)
+            img.paste(ico, ((ancho * s - ico.width) // 2, (alto * s - ico.height) // 2), ico)
+        mascara = Image.new("L", img.size, 0)
+        ImageDraw.Draw(mascara).rounded_rectangle((0, 0, img.width - 1, img.height - 1), radius=6 * s, fill=255)
+        img = img.convert("RGBA")
+        img.putalpha(mascara)
+        return ctk.CTkImage(img, img, size=(ancho, alto))
+
+    def _alternar_historial(self):
+        if self._panel_hist is not None:
+            self._cerrar_historial()
+            return
+        s = _escala_ui(self)
+        v = tk.Toplevel(self)
+        v.withdraw()
+        v.overrideredirect(True)
+        v.attributes("-topmost", True)
+        v.configure(bg=BORDER)
+        self._panel_hist = v
+        self._imgs_hist = []
+        cont = ctk.CTkFrame(v, fg_color=SURFACE, corner_radius=0)
+        cont.pack(padx=1, pady=1, fill="both", expand=True)
+        cont.grid_columnconfigure(0, weight=1)
+
+        cab = ctk.CTkFrame(cont, fg_color="transparent")
+        cab.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 6))
+        cab.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(cab, text="Historial de descargas", font=self.f_btn_tab, text_color=TEXT,
+                     anchor="w").grid(row=0, column=0, sticky="w")
+        if self._historial:
+            self._link(cab, "Borrar historial", self._borrar_historial).grid(row=0, column=1, sticky="e")
+
+        ancho = 400
+        if not self._historial:
+            ctk.CTkLabel(cont, text="Todavía no descargaste nada.\nLo que bajes va a aparecer acá.",
+                         font=self.f_label, text_color=MUTED, width=ancho, justify="center").grid(
+                row=1, column=0, pady=(14, 26))
+        else:
+            if len(self._historial) > 6:               # con muchas, scroll; con pocas, a la medida
+                lista = ctk.CTkScrollableFrame(cont, fg_color="transparent", width=ancho, height=400,
+                                               corner_radius=0, scrollbar_button_color=BORDER,
+                                               scrollbar_button_hover_color=FAINT)
+            else:
+                lista = ctk.CTkFrame(cont, fg_color="transparent", width=ancho + 16, corner_radius=0)
+            lista.grid(row=1, column=0, sticky="nsew", padx=(6, 2), pady=(0, 8))
+            lista.grid_columnconfigure(0, weight=1, minsize=round(ancho * _escala_ui(self)))
+            for i, h in enumerate(self._historial):
+                self._fila_historial(lista, h).grid(row=i, column=0, sticky="ew", pady=1)
+
+        v.update_idletasks()
+        b = self.b_hist
+        x = b.winfo_rootx() + b.winfo_width() - v.winfo_reqwidth()
+        x = max(self.winfo_rootx() + 8, x)
+        y = b.winfo_rooty() + b.winfo_height() + round(6 * s)
+        v.geometry(f"+{x}+{y}")
+        v.deiconify()
+        v.bind("<Escape>", lambda _e: self._cerrar_historial())
+        v.bind("<FocusOut>", lambda _e: self.after(80, self._quizas_cerrar_historial))
+        self._hist_mover = self.bind("<Configure>", lambda e: self._cerrar_historial()
+                                     if e.widget is self else None, add="+")
+        # Un clic en cualquier lugar de la ventana principal lo cierra
+        # (después del clic que lo abrió, para que ese mismo clic no lo cierre)
+        self._hist_clic = None
+        self.after(150, self._vigilar_clics_historial)
+        v.focus_force()
+
+    def _vigilar_clics_historial(self):
+        if self._panel_hist is not None and self._hist_clic is None:
+            self._hist_clic = self.bind("<Button-1>", lambda _e: self._cerrar_historial(), add="+")
+
+    def _quizas_cerrar_historial(self):
+        v = self._panel_hist
+        if v is None:
+            return
+        foco = self.focus_get()
+        if foco is None or str(foco).startswith(str(v)):
+            if foco is None:
+                self._cerrar_historial()
+            return
+        self._cerrar_historial()
+
+    def _cerrar_historial(self):
+        v, self._panel_hist = self._panel_hist, None
+        if v is not None:
+            for sec, fid in (("<Configure>", self._hist_mover), ("<Button-1>", self._hist_clic)):
+                if not fid:
+                    continue
+                try:
+                    self.unbind(sec, fid)
+                except tk.TclError:
+                    pass
+            v.destroy()
+
+    def _fila_historial(self, padre, h):
+        existe = os.path.isfile(h["archivo"])
+        fila = ctk.CTkFrame(padre, fg_color="transparent", corner_radius=8, height=56)
+        fila.grid_columnconfigure(1, weight=1)
+        img = self._mini_historial(h)
+        self._imgs_hist.append(img)
+        ctk.CTkLabel(fila, text="", image=img, width=64).grid(row=0, column=0, rowspan=2, padx=(8, 10), pady=8)
+        titulo = h.get("titulo") or os.path.basename(h["archivo"])
+        titulo = titulo if len(titulo) <= 46 else titulo[:45] + "…"
+        ctk.CTkLabel(fila, text=titulo, font=self.f_label, text_color=TEXT if existe else MUTED, anchor="w",
+                     height=18).grid(row=0, column=1, sticky="sw", pady=(8, 0))
+        if existe:
+            partes = [self._cuando(h.get("fecha", 0)), self._tamaño(h["archivo"]), h.get("formato", "")]
+            if h.get("recorte"):
+                partes.append(f"recorte {fmt_tiempo(h['recorte'])}")
+            if h.get("fuente"):
+                partes.append(h["fuente"])
+            meta, color = "  ·  ".join(x for x in partes if x), MUTED
+        else:
+            meta, color = "Archivo movido o borrado", FAINT
+        ctk.CTkLabel(fila, text=meta, font=self.f_small, text_color=color, anchor="w", height=16).grid(
+            row=1, column=1, sticky="nw", pady=(0, 8))
+        if existe:
+            ico = icono("carpeta", 32, MUTED)
+            img_c = ctk.CTkImage(ico, ico, size=(15, 15))
+            self._imgs_hist.append(img_c)
+            b = ctk.CTkButton(fila, text="", image=img_c, width=30, height=30, corner_radius=7,
+                              fg_color="transparent", hover_color=CONTROL_HOVER,
+                              command=lambda r=h["archivo"]: self._abrir_historial(r, carpeta=True))
+            b.grid(row=0, column=2, rowspan=2, padx=(4, 8))
+            Tooltip(b, "Ver en carpeta")
+
+            def entrar(_e, f=fila):
+                f.configure(fg_color=CONTROL)
+
+            def salir(e, f=fila):
+                x, y = f.winfo_pointerxy()
+                if not (f.winfo_rootx() <= x < f.winfo_rootx() + f.winfo_width()
+                        and f.winfo_rooty() <= y < f.winfo_rooty() + f.winfo_height()):
+                    f.configure(fg_color="transparent")
+            for w in [fila] + [c for c in fila.winfo_children() if c is not b]:
+                w.bind("<Enter>", entrar, add="+")
+                w.bind("<Leave>", salir, add="+")
+                w.bind("<Button-1>", lambda _e, r=h["archivo"]: self._abrir_historial(r), add="+")
+                try:
+                    w.configure(cursor="hand2")
+                except (ValueError, tk.TclError):
+                    pass
+        return fila
+
+    def _abrir_historial(self, ruta, carpeta=False):
+        self._cerrar_historial()
+        if not os.path.isfile(ruta):
+            return
+        try:
+            if carpeta:
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(ruta)])
+            else:
+                os.startfile(ruta)
+        except OSError:
+            pass
+
     def _guardar(self):
         self._carpetas[self.modo] = self.carpeta
         self._formatos[self.modo] = self._formato()
@@ -1204,6 +1447,7 @@ class VideraCatch(ctk.CTk):
             "acento": tema.ACENTO,
             "cuenta": self._cuenta,
             "navegador_login": self.cfg.get("navegador_login"),
+            "historial": self._historial,
         })
 
     def _tecla(self, e, accion):
@@ -1236,7 +1480,32 @@ class VideraCatch(ctk.CTk):
             self.fila_volver.grid()
             self.cuerpo.grid()
 
+    def _bloquear_busqueda(self, bloquear):
+        """Mientras descarga no se vuelve a los resultados ni se busca otra cosa."""
+        estado = "disabled" if bloquear else "normal"
+        for w in (self.b_volver, self.b_buscar, self.b_pegar, self.e_buscar):
+            w.configure(state=estado)
+        # Bloqueados se ven apagados (gris parejo), no el acento con el texto gris encima
+        if bloquear:
+            ico = icono("buscar", 40, FAINT)
+            self._ico_buscar = ctk.CTkImage(ico, ico, size=(17, 17))
+            self.b_buscar.configure(image=self._ico_buscar, fg_color=CONTROL, text_color_disabled=FAINT)
+            ico = icono("pegar", 44, FAINT)
+            self._ico_pegar_off = ctk.CTkImage(ico, ico, size=(19, 19))
+            self.b_pegar.configure(image=self._ico_pegar_off)
+            self.e_buscar.configure(text_color=FAINT)
+        else:
+            self._pintar_buscar()
+            self.b_pegar.configure(image=self._ico_pegar)
+            self.e_buscar.configure(text_color=TEXT)
+        if bloquear and self._busqueda_job:
+            self.after_cancel(self._busqueda_job)
+            self._busqueda_job = None
+
     def _ir_a_pestaña(self, pestaña):
+        if pestaña == "buscar" and self.descargando:
+            self._estado("Esperá a que termine la descarga para volver.")
+            return
         if pestaña == "buscar":
             self._mostrar_vista("buscar")
             self.e_buscar.focus_set()
@@ -1379,16 +1648,21 @@ class VideraCatch(ctk.CTk):
             boton_play_grande(tam, estado, prog, getattr(self, "_giro_play", 0), tema.SEL))
         c.create_image(x, y, image=self._ph_play_grande, tags="play")
 
-    def _portada_hd(self, url, thumb):
-        try:
-            img = bajar_imagen(thumb)
-        except Exception:                               # noqa: BLE001 — queda la miniatura
-            return
-        self.cola.put(("llamar", self._portada_lista, (url, img)))
+    def _portada_hd(self, url, pista):
+        """Prueba las portadas grandes del servicio; la primera que llegue (y sea grande) se usa."""
+        for u in ytdlp.portadas_hd(pista):
+            try:
+                img = bajar_imagen(u)
+            except Exception:                           # noqa: BLE001 — se prueba la siguiente
+                continue
+            if img.width >= 300 or u == pista.get("thumb"):
+                self.cola.put(("llamar", self._portada_lista, (url, img)))
+                return
 
     def _portada_lista(self, url, img):
         if self.pista and self.pista["url"] == url:
             self.pista["_img"] = img
+            self.pista["_hd"] = True
             self._pintar_portada(img)
 
     # ── Búsqueda automática ──
@@ -1421,6 +1695,7 @@ class VideraCatch(ctk.CTk):
     def _cambiar_modo(self, modo):
         if modo == self.modo or self.descargando:
             return
+        self._ocultar_fin()                       # la tarjeta era de la descarga del otro modo
         self._parar()
         self._parar_escucha()
         if self.log.winfo_ismapped():
@@ -1541,7 +1816,7 @@ class VideraCatch(ctk.CTk):
 
     def _buscar_audio(self):
         consulta = self.e_buscar.get().strip()
-        if not consulta:
+        if not consulta or self.descargando:
             return
         if self._busqueda_job:
             self.after_cancel(self._busqueda_job)
@@ -1737,8 +2012,8 @@ class VideraCatch(ctk.CTk):
             self.pista = p
             self._nuevo_editor_audio(p)
         self._pintar_portada()
-        if p.get("thumb"):
-            _hilo(self._portada_hd, p["url"], p["thumb"])
+        if p.get("thumb") and not p.get("_hd"):
+            _hilo(self._portada_hd, p["url"], p)
         titulo = p["titulo"] if len(p["titulo"]) <= 90 else p["titulo"][:89] + "…"
         self.a_titulo.configure(text=titulo)
         meta = [x for x in (p["artista"], fmt_tiempo(p["duracion"]) if p["duracion"] else "", p["fuente"]) if x]
@@ -2510,6 +2785,16 @@ class VideraCatch(ctk.CTk):
         self._parar()
         self._parar_escucha()
         self._guardar()
+        item = self.pista if audio else (self._item if self._item and self._item.get("url") == url else None)
+        self._desc_meta = {
+            "titulo": (item or {}).get("titulo") or nombre,
+            "fuente": (item or {}).get("fuente") or "",
+            "tipo": "audio" if audio else "video",
+            "formato": formato.upper(),
+            "recorte": round(seccion[1] - seccion[0], 1) if seccion else None,
+            "url": url,
+            "_img": (item or {}).get("_img"),
+        }
 
         # yt-dlp no pisa archivos existentes: elegimos un nombre libre («x (2)»…)
         nombre = ruta_libre(self.carpeta, nombre, formato)
@@ -2539,6 +2824,7 @@ class VideraCatch(ctk.CTk):
         }
         self._fase_encuadre = False
         self.descargando = True
+        self._bloquear_busqueda(True)
         self.cancelado = False
         self.intentos = 0
         self._ocultar_fin()
@@ -2700,6 +2986,7 @@ class VideraCatch(ctk.CTk):
             except (OSError, TypeError):
                 codigo, mensaje = 1, "No se pudo mover el archivo a la carpeta de destino."
         self.descargando = False
+        self._bloquear_busqueda(False)
         self.progreso.stop()
         self.progreso.configure(mode="determinate")
         self.b_descargar.configure(text=self._texto_boton(),
@@ -2712,6 +2999,7 @@ class VideraCatch(ctk.CTk):
             self.progreso.set(1)
             self._estado("")                       # lo dice la tarjeta
             self._mostrar_fin(self.ultimo_archivo)
+            self._agregar_historial(self.ultimo_archivo)
             self.bell()
         else:
             self.progreso.set(0)

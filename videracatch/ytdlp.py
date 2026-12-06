@@ -392,6 +392,45 @@ def cmd_buscar(consulta, fuente, ipv4=False):
     return _base(ipv4) + ["--no-warnings", "--flat-playlist", "-J", "--playlist-end", tope, objetivo]
 
 
+def _mas_grande(e):
+    """La miniatura de mayor tamaño que informa yt-dlp (para la portada grande)."""
+    thumbs = [t for t in (e.get("thumbnails") or []) if t.get("url")]
+    medidas = [t for t in thumbs if t.get("width")]
+    if medidas:
+        return max(medidas, key=lambda t: t["width"] * (t.get("height") or t["width"]))["url"]
+    return None
+
+
+def agrandar_portada(url):
+    """La misma imagen pedida en alta resolución, según el servicio (o None si no se sabe)."""
+    if not url:
+        return None
+    if "sndcdn.com" in url:                       # SoundCloud: -large (100 px) -> -t500x500
+        grande = re.sub(r"-(?:large|small|tiny|mini|badge|crop|t\d+x\d+)(\.\w+)(\?.*)?$", r"-t500x500\1", url)
+        return grande if grande != url else None
+    if "googleusercontent.com" in url or "ggpht.com" in url:   # YouTube Music: =w120-h120… -> =w544-h544
+        grande = re.sub(r"=w\d+-h\d+", "=w544-h544", url)
+        grande = re.sub(r"=s\d+(?=[-?]|$)", "=s544", grande)
+        return grande if grande != url else None
+    m = re.match(r"(https?://i\d?\.ytimg\.com/vi(?:_webp)?/[^/]+/)[^/?]+", url)
+    if m:                                         # YouTube: la de máxima resolución
+        return m.group(1).replace("/vi_webp/", "/vi/") + "maxresdefault.jpg"
+    return None
+
+
+def portadas_hd(pista):
+    """URLs para probar, de la mejor a la peor, para la portada grande de un tema."""
+    urls = []
+    for u in (pista.get("thumb_hd"), pista.get("thumb")):
+        for c in (agrandar_portada(u), u):
+            if c and c not in urls:
+                urls.append(c)
+    yt = re.match(r"(https?://i\d?\.ytimg\.com/vi/[^/]+/)", urls[0]) if urls else None
+    if yt and yt.group(1) + "hqdefault.jpg" not in urls:      # si no hay maxres, la hq (480 px)
+        urls.insert(1, yt.group(1) + "hqdefault.jpg")
+    return urls
+
+
 def _miniatura(e):
     """La miniatura más chica que siga viéndose bien (≥ 60 px), o la que haya."""
     thumbs = [t for t in (e.get("thumbnails") or []) if t.get("url")]
@@ -450,6 +489,7 @@ def leer_resultados(data, fuente=""):
             "artista": e.get("artist") or e.get("uploader") or e.get("channel") or "",
             "duracion": dur,
             "thumb": thumb,
+            "thumb_hd": _mas_grande(e),
             "fuente": origen,
         })
     return pistas

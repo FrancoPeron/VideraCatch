@@ -41,6 +41,19 @@ def icono(nombre, tam, color="#ffffff"):
     elif nombre == "carpeta":
         d.rounded_rectangle((T * 0.08, T * 0.18, T * 0.48, T * 0.4), radius=T * 0.06, fill=color)
         d.rounded_rectangle((T * 0.08, T * 0.28, T * 0.92, T * 0.84), radius=T * 0.08, outline=color, width=g)
+    elif nombre == "historial":
+        # Reloj con una flecha que gira hacia atrás
+        caja = (T * 0.12, T * 0.12, T * 0.88, T * 0.88)
+        d.arc(caja, 200, 520 - 40, fill=color, width=g)
+        d.polygon([(T * 0.02, T * 0.36), (T * 0.3, T * 0.36), (T * 0.12, T * 0.12)], fill=color)
+        c = T / 2
+        d.line((c, T * 0.3, c, c, T * 0.66, T * 0.62), fill=color, width=g, joint="curve")
+    elif nombre == "nota":
+        t, x, y = T * 0.8, T * 0.4, T * 0.74
+        d.ellipse((x - t * 0.3, y - t * 0.2, x + t * 0.14, y + t * 0.2), fill=color)
+        d.line((x + t * 0.12, y, x + t * 0.12, y - t * 0.72), fill=color, width=g)
+        d.polygon([(x + t * 0.08, y - t * 0.74), (x + t * 0.5, y - t * 0.56), (x + t * 0.5, y - t * 0.4),
+                   (x + t * 0.08, y - t * 0.56)], fill=color)
     return img.resize((tam, tam), Image.LANCZOS)
 
 

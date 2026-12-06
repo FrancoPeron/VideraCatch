@@ -25,6 +25,8 @@
 - **Calidad original**: el MP3 se guarda con la tasa de la pista original (hasta 256 kbps con YouTube Premium).
 - **Cuenta de YouTube**: usa la sesión de tu navegador para YouTube Premium y videos con restricciones. La app no ve tu contraseña.
 - **Etiquetas y portada** en los audios.
+- **Historial de descargas**: lo último que bajaste, a un clic, con su miniatura.
+- **Portadas en alta resolución** para las canciones.
 - **Colores de acento** a elección.
 - **Actualizar yt-dlp** con un botón cuando YouTube cambia algo.
 - Recuerda la carpeta de destino, la calidad y el formato entre usos.
@@ -77,7 +79,11 @@ Dejá todos los archivos de la carpeta juntos:
 5. Tocá **Descargar**. La barra muestra el porcentaje, la velocidad y el tiempo restante.
 6. Al terminar aparece la tarjeta **Descarga completa** con el nombre y el tamaño del archivo: **Abrir** lo reproduce y **Ver en carpeta** lo muestra en el Explorador.
 
-**← Resultados** vuelve a la lista sin perder la búsqueda. Mientras descarga, el botón pasa a **Cancelar**.
+**← Resultados** vuelve a la lista sin perder la búsqueda. Mientras descarga, el botón pasa a **Cancelar** y no se puede volver ni buscar otra cosa hasta que termine.
+
+### Historial de descargas
+
+El botón con el reloj (al lado del de los colores) despliega tus últimas 100 descargas, con miniatura, fecha, tamaño, formato y si fue un recorte. Tocá una para abrirla o el ícono de carpeta para verla en el Explorador. Si moviste o borraste el archivo, la fila aparece en gris. **Borrar historial** vacía la lista sin tocar tus archivos.
 
 ### Recortar un fragmento
 
@@ -160,7 +166,7 @@ El sonido de la vista previa usa el reproductor de Windows; revisá el volumen y
 Tocá **Reintentar cargar la onda** sobre la línea de tiempo. Si sigue sin aparecer, podés descargar igual.
 
 **¿Dónde quedan las preferencias?**
-En `%APPDATA%\VideraCatch\config.json` (y las cookies de la sesión de YouTube, si la conectaste, en la misma carpeta). La copia de vista previa del editor se guarda en la carpeta temporal de Windows y se borra al cerrar el programa.
+En `%APPDATA%\VideraCatch\config.json`. En la misma carpeta quedan las miniaturas del historial y, si la conectaste, las cookies de la sesión de YouTube. La copia de vista previa del editor se guarda en la carpeta temporal de Windows y se borra al cerrar el programa.
 
 ## Compilar desde el código
 
