@@ -1,8 +1,10 @@
 """
 Instalador de VideraCatch.
 
-El paquete a instalar (VideraCatch_portable.zip) va pegado al final de este .exe:
-zipfile lo lee igual aunque tenga el programa adelante. Instala para el usuario
+El paquete a instalar va pegado al final de este .exe: un .tar.xz «sólido» (todo comprimido de
+corrido, así ffmpeg y ffprobe, casi iguales, ocupan como uno) seguido de una cola con su largo
+(ver installer/empaquetar.py). Sin ese paquete (al probarlo sin compilar) usa
+VideraCatch_portable.zip. Instala para el usuario
 actual (sin permisos de administrador) en %LOCALAPPDATA%\\Programs\\VideraCatch,
 crea accesos directos y se registra en «Aplicaciones instaladas» para desinstalar.
 
@@ -11,10 +13,14 @@ Modo silencioso (para pruebas, despliegues y la actualización automática):
 /PORTABLE copia los archivos sin accesos directos ni registro (actualiza una carpeta portable).
 """
 
+import io
+import lzma
 import os
 import queue
+import struct
 import subprocess
 import sys
+import tarfile
 import threading
 import zipfile
 
@@ -68,15 +74,62 @@ class ErrorInstalacion(Exception):
     pass
 
 
-def _miembros(z):
-    """Archivos del zip sin la carpeta raíz común (VideraCatch_portable/…)."""
-    archivos = [i for i in z.infolist() if not i.is_dir()]
-    partes = [i.filename.replace("\\", "/").split("/") for i in archivos]
-    prefijo = partes[0][0] if partes and all(len(p) > 1 and p[0] == partes[0][0] for p in partes) else None
-    for info, p in zip(archivos, partes):
-        rel = "/".join(p[1:] if prefijo else p)
-        if rel and ".." not in rel.split("/"):
-            yield info, rel
+MAGIA = b"VCPAQ-XZ"                 # cola del paquete: MAGIA + largo del .tar.xz + bytes a instalar
+COLA = len(MAGIA) + 16
+
+
+def paquete_solido(ruta):
+    """(inicio, largo, total) del .tar.xz pegado al final de `ruta`, o None si no tiene."""
+    try:
+        with open(ruta, "rb") as f:
+            f.seek(0, 2)
+            fin = f.tell()
+            if fin < COLA:
+                return None
+            f.seek(fin - COLA)
+            cola = f.read(COLA)
+    except OSError:
+        return None
+    if cola[:len(MAGIA)] != MAGIA:
+        return None
+    largo, total = struct.unpack("<QQ", cola[len(MAGIA):])
+    return fin - COLA - largo, largo, total
+
+
+class _Tramo(io.RawIOBase):
+    """Solo `largo` bytes de un archivo (el paquete, sin el instalador de adelante ni la cola)."""
+
+    def __init__(self, f, largo):
+        self.f, self.quedan = f, largo
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        n = self.f.readinto(memoryview(b)[:min(len(b), self.quedan)]) if self.quedan else 0
+        self.quedan -= n
+        return n
+
+
+def _rel(nombre):
+    """Ruta dentro de la carpeta de instalación (sin la carpeta raíz VideraCatch_portable/)."""
+    partes = nombre.replace("\\", "/").split("/")
+    rel = "/".join(partes[1:] if len(partes) > 1 else partes)
+    return rel if rel and ".." not in rel.split("/") else None
+
+
+def _copiar(src, destino, rel, avance):
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    try:
+        with open(destino, "wb") as dst:
+            while True:
+                bloque = src.read(1 << 20)
+                if not bloque:
+                    break
+                dst.write(bloque)
+                avance(len(bloque))
+    except OSError as e:
+        raise ErrorInstalacion(f"No se pudo copiar {rel}:\n{e}")
 
 
 def _acceso_directo(lnk, destino, carpeta):
@@ -124,42 +177,56 @@ def _registrar(carpeta, desinstalar, tam_kb):
 
 def instalar(carpeta, escritorio=True, progreso=lambda f: None, portable=False):
     carpeta = os.path.abspath(carpeta)
-    try:
-        z = zipfile.ZipFile(PAQUETE)
-    except (OSError, zipfile.BadZipFile):
-        raise ErrorInstalacion("El instalador está dañado: no se encontró el paquete del programa.")
-    with z:
-        miembros = list(_miembros(z))
-        if not any(rel == EXE for _, rel in miembros):
-            raise ErrorInstalacion("El instalador está dañado: falta VideraCatch.exe.")
+    solido = paquete_solido(PAQUETE)
+    z = None
+    if solido is None:
         try:
-            os.makedirs(carpeta, exist_ok=True)
-        except OSError as e:
-            raise ErrorInstalacion(f"No se pudo crear la carpeta:\n{e}")
+            z = zipfile.ZipFile(PAQUETE)
+        except (OSError, zipfile.BadZipFile):
+            raise ErrorInstalacion("El instalador está dañado: no se encontró el paquete del programa.")
+    try:
+        os.makedirs(carpeta, exist_ok=True)
+    except OSError as e:
+        raise ErrorInstalacion(f"No se pudo crear la carpeta:\n{e}")
+    exe = os.path.join(carpeta, EXE)
+    if os.path.exists(exe):                        # actualización: ¿está abierto?
+        try:
+            os.rename(exe, exe)
+        except OSError:
+            raise ErrorInstalacion("VideraCatch está abierto. Cerralo y probá de nuevo.")
 
-        exe = os.path.join(carpeta, EXE)
-        if os.path.exists(exe):                    # actualización: ¿está abierto?
-            try:
-                os.rename(exe, exe)
-            except OSError:
-                raise ErrorInstalacion("VideraCatch está abierto. Cerralo y probá de nuevo.")
+    hecho = [0]
 
-        total = sum(i.file_size for i, _ in miembros) or 1
-        hecho = 0
-        for info, rel in miembros:
-            destino = os.path.join(carpeta, *rel.split("/"))
-            os.makedirs(os.path.dirname(destino), exist_ok=True)
-            try:
-                with z.open(info) as src, open(destino, "wb") as dst:
-                    while True:
-                        bloque = src.read(1 << 20)
-                        if not bloque:
-                            break
-                        dst.write(bloque)
-                        hecho += len(bloque)
-                        progreso(0.95 * hecho / total)
-            except OSError as e:
-                raise ErrorInstalacion(f"No se pudo copiar {rel}:\n{e}")
+    def avance(n):
+        hecho[0] += n
+        progreso(0.95 * hecho[0] / total)
+
+    if solido is not None:
+        inicio, largo, total = solido
+        total = total or 1
+        try:
+            with open(PAQUETE, "rb") as f:
+                f.seek(inicio)
+                paquete = io.BufferedReader(_Tramo(f, largo), 1 << 20)
+                with lzma.open(paquete) as xz, tarfile.open(fileobj=xz, mode="r|") as tar:
+                    for m in tar:
+                        rel = _rel(m.name) if m.isfile() else None
+                        if rel:
+                            _copiar(tar.extractfile(m), os.path.join(carpeta, *rel.split("/")), rel, avance)
+        except (lzma.LZMAError, tarfile.TarError, EOFError) as e:
+            raise ErrorInstalacion(f"El instalador está dañado: el paquete no se pudo leer.\n{e}")
+        if not os.path.isfile(exe):
+            raise ErrorInstalacion("El instalador está dañado: falta VideraCatch.exe.")
+    else:
+        with z:
+            miembros = [(i, _rel(i.filename)) for i in z.infolist() if not i.is_dir()]
+            miembros = [(i, rel) for i, rel in miembros if rel]
+            if not any(rel == EXE for _, rel in miembros):
+                raise ErrorInstalacion("El instalador está dañado: falta VideraCatch.exe.")
+            total = sum(i.file_size for i, _ in miembros) or 1
+            for info, rel in miembros:
+                with z.open(info) as src:
+                    _copiar(src, os.path.join(carpeta, *rel.split("/")), rel, avance)
 
     if portable:
         progreso(1.0)

@@ -24,6 +24,9 @@ a = Analysis(
 )
 # OpenCV trae su propio ffmpeg para leer video (40 MB): no se usa, los cuadros los lee nuestro ffmpeg
 a.binaries = [b for b in a.binaries if 'opencv_videoio_ffmpeg' not in b[0]]
+# Lo que no se usa: imágenes AVIF y perfiles de color de Pillow, zonas horarias de Tcl
+a.binaries = [b for b in a.binaries if not any(x in b[0] for x in ('_avif', '_imagingcms'))]
+a.datas = [d for d in a.datas if 'tzdata' not in d[0].replace('\\', '/').split('/')]
 pyz = PYZ(a.pure)
 
 exe = EXE(

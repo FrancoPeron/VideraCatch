@@ -95,15 +95,12 @@ if ($Instalador) {
     py -m PyInstaller installer\Instalador.spec --noconfirm --log-level WARN `
         --distpath build\instalador_dist --workpath build\instalador_work
     if ($LASTEXITCODE -ne 0) { throw "Falló la compilación del instalador." }
-    # El instalador lee el zip pegado al final de su propio .exe
+    # El programa va pegado al final del instalador, comprimido «sólido» (.tar.xz): pesa unos
+    # 100 MB menos que el zip común. El zip portable queda normal, para abrirlo con Windows.
+    Paso "Comprimiendo el paquete del instalador (tarda unos minutos)"
     $setup = Join-Path $raiz "VideraCatch-Setup.exe"
-    $salida = [IO.File]::Create($setup)
-    try {
-        foreach ($parte in @("$raiz\build\instalador_dist\instalador_base.exe", $archivoZip)) {
-            $entrada = [IO.File]::OpenRead($parte)
-            try { $entrada.CopyTo($salida) } finally { $entrada.Dispose() }
-        }
-    } finally { $salida.Dispose() }
+    py "$raiz\installer\empaquetar.py" "$raiz\build\instalador_dist\instalador_base.exe" $destino $setup
+    if ($LASTEXITCODE -ne 0) { throw "Falló la compresión del paquete." }
     Write-Host "Instalador: $setup ($([math]::Round((Get-Item $setup).Length / 1MB)) MB)"
 }
 
