@@ -4,7 +4,8 @@
 
 <p align="center">
   <b>Buscá y descargá videos y música de YouTube, YouTube Music y SoundCloud, y recortá solo la parte que necesitás.</b><br>
-  Programa de escritorio para Windows · con instalador o portable
+  Programa de escritorio para Windows · con instalador o portable<br>
+  <a href="https://francoperon.github.io/VideraCatch/">Página web</a> · <a href="../../releases/latest">Descargar</a>
 </p>
 
 ---
@@ -16,11 +17,13 @@
 ## Características
 
 - **Un solo buscador**: escribí un video, una canción o un artista, o pegá un link. Busca a la vez en **YouTube**, **YouTube Music** y **SoundCloud**, y también acepta links de **Bandcamp**.
-- **Resultados claros**: los videos y las canciones se distinguen a simple vista, con la etiqueta del servicio de cada uno, y cada uno tiene su botón **Descargar**.
+- **Resultados agrupados por servicio** que aparecen a medida que llegan: los videos y las canciones se distinguen a simple vista y cada uno tiene su botón **Descargar**.
+- **Búsquedas recientes**: al tocar el buscador aparecen las últimas que hiciste.
+- **Vista previa al instante**: el video o la canción se reproduce directo desde internet, sin bajarlo, en la calidad para ver que elijas (HD por defecto).
 - **Video o solo audio** en la misma pantalla: un interruptor **Solo audio** pasa de un modo al otro.
-- **Editor de recorte visual**: vista previa del video, línea de tiempo con miniaturas (o con la onda de sonido en audio) y manijas para marcar inicio y fin.
+- **Editor de recorte visual** en una vista propia (botón **Editar**): línea de tiempo con miniaturas (o con la onda de sonido en audio) y manijas para marcar inicio y fin.
 - **Zoom en la línea de tiempo** para conciertos y audios largos.
-- **Encuadre con seguimiento**: recortá a 9:16, 1:1 o 4:5 y el encuadre sigue solo a la persona o el objeto que marques, para pasar un video horizontal a vertical sin perderlo de vista.
+- **Encuadre con seguimiento**: recortá a 9:16, 1:1 o 4:5 y el encuadre sigue solo a la persona o el objeto que marques, para pasar un video horizontal a vertical sin perderlo de vista. Con personas, un detector lo mantiene encima aunque salte, gire o se achique, y solo se detiene en cambios de plano reales.
 - **Pre-escucha** de la canción y reproducción de la selección con sonido antes de descargar.
 - **Corte exacto** siempre: el recorte empieza y termina justo donde marcaste.
 - **Calidad original**: el MP3 se guarda con la tasa de la pista original (hasta 256 kbps con YouTube Premium).
@@ -34,7 +37,7 @@
 - Recuerda la carpeta de destino, la calidad y el formato entre usos.
 
 <p align="center">
-  <img src="docs/captura-editor.png" alt="VideraCatch: editor de recorte" width="860">
+  <img src="docs/img/editor.jpg" alt="VideraCatch: editor de recorte con encuadre vertical 9:16" width="860">
 </p>
 
 ## Descargar
@@ -43,7 +46,7 @@ Entrá a **[Releases](../../releases/latest)** y elegí una de las dos opciones:
 
 ### Opción 1: instalador (recomendado)
 
-1. Bajá `VideraCatch-Setup.exe` y abrilo.
+1. Bajá `VideraCatch-Setup.exe` (unos 140 MB) y abrilo.
 2. Tocá **Instalar**. Se instala solo para tu usuario, sin pedir permisos de administrador, en `%LOCALAPPDATA%\Programs\VideraCatch`.
 3. Abrilo desde el menú Inicio o desde el acceso directo del escritorio.
 
@@ -51,7 +54,7 @@ Para desinstalarlo: **Configuración → Aplicaciones → Aplicaciones instalada
 
 ### Opción 2: portable (sin instalar)
 
-1. Bajá `VideraCatch_portable.zip`.
+1. Bajá `VideraCatch_portable.zip` (unos 200 MB).
 2. Descomprimilo donde quieras (por ejemplo en `Documentos` o en un pendrive).
 3. Abrí `VideraCatch.exe`.
 
@@ -81,7 +84,7 @@ Dejá todos los archivos de la carpeta juntos:
 5. Tocá **Descargar**. La barra muestra el porcentaje, la velocidad y el tiempo restante.
 6. Al terminar aparece la tarjeta **Descarga completa** con el nombre y el tamaño del archivo: **Abrir** lo reproduce y **Ver en carpeta** lo muestra en el Explorador.
 
-**← Resultados** vuelve a la lista sin perder la búsqueda. Mientras descarga, el botón pasa a **Cancelar** y no se puede volver ni buscar otra cosa hasta que termine.
+**← Resultados** (a la izquierda del buscador) vuelve a la lista sin perder la búsqueda. Mientras descarga, el botón pasa a **Cancelar** y no se puede volver ni buscar otra cosa hasta que termine.
 
 ### Actualizaciones
 
@@ -102,8 +105,8 @@ La búsqueda muestra los resultados **agrupados por servicio** (YouTube, YouTube
 ### Recortar un fragmento
 
 1. Abrí un resultado como siempre.
-2. Tocá **Editar** (debajo del reproductor): se abre el editor, en una vista aparte. Primero una barra muestra cómo baja lo que necesita (en video una copia liviana de 360p; en audio la pista, para dibujar la onda) y después aparece el editor. Mientras no muevas las manijas, la selección abarca todo y se descarga completo. **← Vista previa** vuelve y descarta el recorte y el encuadre.
-3. Usá la línea de tiempo:
+2. Tocá **Editar** (debajo del reproductor). En video te pregunta en qué calidad querés editar (HD por defecto; más baja carga más rápido, y no cambia la calidad del archivo final). Se abre el editor en una vista aparte: primero una barra muestra cómo baja lo que necesita (en video una copia en esa calidad; en audio la pista, para dibujar la onda) y después aparece el editor. Mientras no muevas las manijas, la selección abarca todo y se descarga completo. **← Salir del editor** (a la izquierda del buscador) vuelve a la vista previa y descarta el recorte y el encuadre. También podés descargar desde el editor.
+3. Usá la barra del editor, ordenada en secciones (**Recorte**, **Encuadre** y **Calidad de vista**), y la línea de tiempo:
    - **Arrastrá las manijas** para marcar dónde empieza y dónde termina el recorte. Arriba de la selección ves cuántos segundos dura.
    - **Hacé clic (o arrastrá) en cualquier punto** para mover el cabezal blanco.
    - **▶** reproduce la selección con sonido.
@@ -113,20 +116,20 @@ La búsqueda muestra los resultados **agrupados por servicio** (YouTube, YouTube
 
 #### Zoom
 
-Para audios o videos largos, usá **−** y **+** (a la izquierda de Inicio) o la **rueda del mouse** sobre la línea de tiempo: acerca en el punto donde está el puntero. Con `Shift` + rueda o arrastrando la barrita de abajo te movés por el tramo. Tocá el nivel (por ejemplo `4×`) para volver a ver todo. Mientras reproduce, la vista sigue al cabezal.
+Para audios o videos largos, usá **−** y **+** (arriba a la derecha de la línea de tiempo) o la **rueda del mouse** sobre la línea de tiempo: acerca en el punto donde está el puntero. Con `Shift` + rueda o arrastrando la barrita de abajo te movés por el tramo. Tocá el nivel (por ejemplo `4×`) para volver a ver todo. Mientras reproduce, la vista sigue al cabezal.
 
 #### Encuadre (vertical, cuadrado…)
 
-El menú a la derecha de la duración recorta la imagen: **9:16 · Celular**, **1:1 · Cuadrado**, **4:5 · Vertical**, **16:9 · Ancho** o **Libre**. Arrastrá el recuadro para ubicarlo y agrandalo o achicalo desde las esquinas.
+El menú de la sección **Encuadre** recorta la imagen: **9:16 · Celular**, **1:1 · Cuadrado**, **4:5 · Vertical**, **16:9 · Ancho** o **Libre**. Arrastrá el recuadro para ubicarlo y agrandalo o achicalo desde las esquinas.
 
 #### Seguimiento: que el encuadre siga algo
 
-Con un encuadre elegido aparece una fila debajo de los controles:
+Con un encuadre elegido aparecen los botones de seguimiento justo arriba de la línea de tiempo, entre el tiempo del cabezal y el zoom:
 
 1. Poné el cabezal en un momento donde se vea bien lo que querés seguir (una persona, un auto, una pelota…).
 2. Tocá **Seguir algo** y marcá eso en el video arrastrando un recuadro (o haciendo clic encima). `Esc` cancela.
 3. VideraCatch lo sigue hacia adelante y hacia atrás dentro de la selección (unas 4 veces más rápido que el video). El encuadre queda centrado sobre eso y se mueve suave, sin temblar.
-4. Debajo de la línea de tiempo, una barrita marca el tramo seguido. Si algo lo tapa un momento o se mueve muy rápido, lo reencuentra solo. El seguimiento **se detiene en los cambios de plano** o si **lo pierde de vista** más de un segundo y medio, y te dice dónde: llevá el cabezal ahí y volvé a tocar **Seguir algo** para continuar.
+4. Debajo de la línea de tiempo, una barrita marca el tramo seguido. Si algo lo tapa un momento o se mueve muy rápido, lo reencuentra solo; si es una persona, el detector de personas la vuelve a encontrar varias veces por segundo, así el encuadre no se «despega» aunque salte, gire o se achique. El seguimiento **se detiene en los cambios de plano** (un flash, un cambio de luz, un paneo rápido o alguien que pasa por delante no cuentan) o si **lo pierde de vista** por más tiempo, y te dice dónde (por ejemplo «Paró en 0:44.2 y 0:50.9 · cambio de plano»). El botón **Marcar en…** lleva el cabezal justo a la toma nueva para que marques ahí y sigas; lo que ya estaba seguido se mantiene.
 5. Para corregir, mové el encuadre a mano en ese momento: queda un **punto** (rombo en la línea) y **vuelve a seguir desde ahí** hacia adelante (y hacia atrás hasta donde el seguimiento ya estaba bien), así una sola corrección arregla todo lo que venía desviado. **+ Punto** guarda la posición actual (con varios puntos y sin seguimiento, el encuadre viaja de uno a otro, como un paneo), **− Punto** quita el más cercano al cabezal y **Borrar** vuelve al encuadre quieto.
 6. Al reproducir ves el encuadre moviéndose. Al descargar, el recorte se hace cuadro por cuadro sobre el video en la calidad elegida.
 
@@ -185,8 +188,8 @@ YouTube cambia seguido y yt-dlp se actualiza para acompañarlo. Tocá el botón 
 **"El servidor no respondió. Reintentando…"**
 Algunos servidores de YouTube (sobre todo cachés de tu proveedor de internet por IPv6) responden con error 503 o 403. El programa reintenta solo hasta dos veces por IPv4. Si aun así falla, esperá unos minutos y tocá **Descargar** de nuevo.
 
-**El editor dice "No se pudo cargar la vista previa"**
-Podés recortar igual escribiendo los tiempos de **Inicio** y **Fin**. Si pasa con todos los videos, actualizá yt-dlp.
+**El editor dice "No se pudo bajar la copia para editar"**
+Tocá **Reintentar** o elegí una calidad más baja al entrar al editor. También podés descargar el video entero desde la vista previa. Si pasa con todos los videos, actualizá yt-dlp.
 
 **La reproducción del editor no tiene sonido**
 El sonido de la vista previa usa el reproductor de Windows; revisá el volumen y el dispositivo de salida. El archivo descargado no se ve afectado.
@@ -195,7 +198,7 @@ El sonido de la vista previa usa el reproductor de Windows; revisá el volumen y
 Tocá **Reintentar cargar la onda** sobre la línea de tiempo. Si sigue sin aparecer, podés descargar igual.
 
 **¿Dónde quedan las preferencias?**
-En `%APPDATA%\VideraCatch\config.json`. En la misma carpeta quedan las miniaturas del historial y, si la conectaste, las cookies de la sesión de YouTube. La copia de vista previa del editor se guarda en la carpeta temporal de Windows y se borra al cerrar el programa.
+En `%APPDATA%\VideraCatch\config.json`. En la misma carpeta quedan las miniaturas del historial y, si la conectaste, las cookies de la sesión de YouTube. La copia del editor se guarda en la carpeta temporal de Windows y se borra al cerrar el programa.
 
 ## Compilar desde el código
 
@@ -214,7 +217,7 @@ El script:
 3. compila el programa con PyInstaller (`VideraCatch.exe` + carpeta `_internal`, que arranca más rápido que un solo .exe);
 4. arma la carpeta `VideraCatch_portable\` lista para usar;
 5. con `-Zip`, crea `VideraCatch_portable.zip` para publicar;
-6. con `-Instalador`, crea además `VideraCatch-Setup.exe`, el instalador con el programa adentro.
+6. con `-Instalador`, crea además `VideraCatch-Setup.exe`, el instalador con el programa adentro. El programa va comprimido «de corrido» (`.tar.xz`, ver `installer/empaquetar.py`): como `ffmpeg.exe` y `ffprobe.exe` son casi iguales ocupan como uno, y el instalador pesa unos 140 MB en vez de 220. Comprimirlo tarda unos minutos.
 
 Para correrlo sin compilar (con las herramientas en la carpeta del proyecto o en el `PATH`):
 
@@ -239,8 +242,9 @@ py assets/make_logo.py
 
 - **Interfaz**: Python + [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter).
 - **Información y descargas**: [yt-dlp](https://github.com/yt-dlp/yt-dlp). La información del video se lee una sola vez (`-J`) y se reutiliza para la vista previa y la descarga (`--load-info-json`), que así arrancan varios segundos antes. El recorte usa `--download-sections`, así que solo se baja el fragmento pedido; siempre se agrega `--force-keyframes-at-cuts` para que el corte sea exacto.
-- **Editor**: al leer un video se baja una copia en 360p a la carpeta temporal. [FFmpeg](https://ffmpeg.org/) extrae las miniaturas de la línea de tiempo y el cuadro del cabezal. La reproducción decodifica fotogramas con FFmpeg (el ritmo lo marca el programa) y el audio del tramo se reproduce con el sonido de Windows, para que arranquen juntos.
-- **Seguimiento**: [OpenCV](https://opencv.org/) con VitTrack, una red neuronal chica (700 KB, de [OpenCV Zoo](https://github.com/opencv/opencv_zoo)) que sigue lo marcado sobre la copia de 360p, leída con FFmpeg. Si lo marcado es una persona (o su cara), un detector de personas (NanoDet-Plus, 3,8 MB, también de OpenCV Zoo) la reencuentra por el color de su ropa cuando algo la tapa o el tracker se confunde. Se corta en los cambios de plano (comparando histogramas de color) y cuando la pierde por más de unos segundos. El recorrido se suaviza y, al descargar, FFmpeg recorta cuadro por cuadro con `sendcmd` + `crop`.
+- **Vista previa**: se reproduce directo de los links de YouTube o SoundCloud (FFmpeg decodifica y el sonido sale por el reproductor de Windows), sin bajar el archivo.
+- **Editor**: al tocar **Editar** se baja una copia en la calidad elegida (720p por defecto) a la carpeta temporal. [FFmpeg](https://ffmpeg.org/) extrae las miniaturas de la línea de tiempo y el cuadro del cabezal. La reproducción decodifica fotogramas con FFmpeg (el ritmo lo marca el programa) y el audio del tramo se reproduce con el sonido de Windows, para que arranquen juntos.
+- **Seguimiento**: [OpenCV](https://opencv.org/) con VitTrack, una red neuronal chica (700 KB, de [OpenCV Zoo](https://github.com/opencv/opencv_zoo)) que sigue lo marcado sobre la copia de 360p, leída con FFmpeg. Si lo marcado es una persona (o su cara), un detector de personas (NanoDet-Plus, 3,8 MB, también de OpenCV Zoo) la reencuentra por el color de su ropa cuando algo la tapa o el tracker se confunde. Con personas, el detector además endereza al tracker cada 0,2 s. Se corta en los cambios de plano, que detecta comparando las formas de una miniatura en gris (no los colores ni la luz) y confirmando con los cuadros siguientes que la imagen anterior no vuelve y la toma nueva se mantiene; y cuando la pierde por más de unos segundos. El recorrido se suaviza y, al descargar, FFmpeg recorta cuadro por cuadro con `sendcmd` + `crop`.
 - **YouTube**: yt-dlp necesita un motor de JavaScript para resolver los desafíos de YouTube; se usa [Deno](https://deno.com/) incluido en la carpeta (o Node.js, si está instalado).
 
 ### Estructura
@@ -261,12 +265,12 @@ videracatch/
   config.py           Rutas, herramientas y preferencias
   theme.py            Colores
 tests/                Pruebas unitarias
-installer/            Instalador (instalador.py + Instalador.spec)
+installer/            Instalador (instalador.py, empaquetar.py e Instalador.spec)
 VideraCatch.spec      Configuración de PyInstaller
 build.ps1             Compila y arma la carpeta portable
 requirements.txt      Dependencias de Python
 assets/               Logo (SVG original, PNG, ICO), script que los genera y modelos de seguimiento (ONNX)
-docs/                 Capturas, banner y LEEME.txt de la carpeta portable
+docs/                 Página web (index.html, para GitHub Pages), capturas, banner y LEEME.txt
 ```
 
 ## Créditos
