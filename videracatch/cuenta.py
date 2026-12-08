@@ -21,9 +21,12 @@ import subprocess
 import tempfile
 import time
 import urllib.request
-import winreg
 
 from .config import CONFIG_DIR
+from .plataforma import ES_MAC, ES_WIN, NO_WINDOW
+
+if ES_WIN:
+    import winreg
 
 PERFIL_DIR = os.path.join(CONFIG_DIR, "navegador")
 COOKIES_TXT = os.path.join(CONFIG_DIR, "youtube_cookies.txt")
@@ -49,6 +52,22 @@ _CONOCIDOS = [
 ]
 _NO_SIRVEN = ("iexplore.exe",)
 
+# En Mac: (nombre, app dentro de /Applications, ejecutable dentro de Contents/MacOS)
+_CONOCIDOS_MAC = [
+    ("Chrome", "Google Chrome.app", "Google Chrome"),
+    ("Edge", "Microsoft Edge.app", "Microsoft Edge"),
+    ("Brave", "Brave Browser.app", "Brave Browser"),
+    ("Opera", "Opera.app", "Opera"),
+    ("Opera GX", "Opera GX.app", "Opera"),
+    ("Vivaldi", "Vivaldi.app", "Vivaldi"),
+    ("Arc", "Arc.app", "Arc"),
+    ("Firefox", "Firefox.app", "firefox"),
+    ("Zen", "Zen.app", "zen"),
+    ("Zen", "Zen Browser.app", "zen"),
+    ("LibreWolf", "LibreWolf.app", "librewolf"),
+    ("Floorp", "Floorp.app", "floorp"),
+]
+
 
 def _exe_de_comando(cmd):
     cmd = (cmd or "").strip()
@@ -61,7 +80,9 @@ def _exe_de_comando(cmd):
 def tipo_de(exe):
     """'firefox' o 'chromium' según los archivos que acompañan al ejecutable."""
     carpeta = os.path.dirname(exe)
-    if any(os.path.isfile(os.path.join(carpeta, f)) for f in ("application.ini", "omni.ja")):
+    recursos = os.path.join(os.path.dirname(carpeta), "Resources")      # dentro de una .app de Mac
+    if any(os.path.isfile(os.path.join(c, f)) for c in (carpeta, recursos)
+           for f in ("application.ini", "omni.ja")):
         return "firefox"
     return "chromium"
 
@@ -69,6 +90,8 @@ def tipo_de(exe):
 def _registrados():
     """(nombre, exe) de los navegadores que Windows tiene registrados."""
     salida = []
+    if not ES_WIN:
+        return salida
     for hive, base in ((winreg.HKEY_CURRENT_USER, r"SOFTWARE\Clients\StartMenuInternet"),
                        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Clients\StartMenuInternet"),
                        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Clients\StartMenuInternet")):
@@ -91,6 +114,8 @@ def _registrados():
 
 def _predeterminado():
     """Ruta del navegador predeterminado de Windows (o None)."""
+    if not ES_WIN:
+        return None
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations"
                                                       r"\UrlAssociations\https\UserChoice") as k:
@@ -117,11 +142,16 @@ def navegadores():
 
     for nombre, exe in _registrados():
         agregar(nombre, exe)
-    raices = [os.environ.get(v) for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
-    for nombre, rels in _CONOCIDOS:
-        for raiz in filter(None, raices):
-            for r in rels:
-                agregar(nombre, os.path.join(raiz, r))
+    if ES_MAC:
+        for raiz in ("/Applications", os.path.expanduser("~/Applications")):
+            for nombre, app, exe in _CONOCIDOS_MAC:
+                agregar(nombre, os.path.join(raiz, app, "Contents", "MacOS", exe))
+    else:
+        raices = [os.environ.get(v) for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+        for nombre, rels in _CONOCIDOS:
+            for raiz in filter(None, raices):
+                for r in rels:
+                    agregar(nombre, os.path.join(raiz, r))
     defecto = _predeterminado()
     if defecto:
         d = os.path.normcase(os.path.abspath(defecto))
@@ -375,11 +405,20 @@ def _ff_abierto(perfil):
 
 
 def _cerrar_ff(exe, perfil):
+    if not ES_WIN:
+        subprocess.run(["pkill", "-f", perfil], capture_output=True, timeout=20)
+        return
     script = (f"Get-CimInstance Win32_Process -Filter \"Name='{os.path.basename(exe)}'\" | "
               f"Where-Object {{ $_.CommandLine -like '*{perfil}*' }} | "
               "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
     subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, timeout=20,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                   creationflags=NO_WINDOW)
+
+
+def _app_de(exe):
+    """En Mac, la .app que contiene al ejecutable (o None)."""
+    partes = exe.split("/Contents/MacOS/")
+    return partes[0] if ES_MAC and len(partes) == 2 and partes[0].endswith(".app") else None
 
 
 def _sesion_firefox(exe, cancelado, limite):
@@ -390,7 +429,9 @@ def _sesion_firefox(exe, cancelado, limite):
         return perfil
     if not perfiles_ff(exe):                        # no se encontró su carpeta: ventana aparte
         return _login_firefox(exe, cancelado, limite)
-    subprocess.Popen([exe, URL_LOGIN])
+    app = _app_de(exe)
+    # En Mac, si el navegador ya está abierto, el ejecutable suelto no abre otra ventana: open -a sí
+    subprocess.Popen(["open", "-a", app, URL_LOGIN] if app else [exe, URL_LOGIN])
     fin = time.time() + limite
     while time.time() < fin and not cancelado.is_set():
         time.sleep(2)
@@ -402,18 +443,27 @@ def _sesion_firefox(exe, cancelado, limite):
     return False
 
 
-# Carpeta de datos (dentro de %APPDATA%) de cada navegador tipo Firefox
-_DATOS_FF = {"firefox.exe": r"Mozilla\Firefox", "zen.exe": "zen", "librewolf.exe": "librewolf",
-             "floorp.exe": "Floorp", "waterfox.exe": r"Waterfox"}
+# Carpeta de datos de cada navegador tipo Firefox (dentro de %APPDATA% o, en Mac, de
+# ~/Library/Application Support)
+_DATOS_FF = {"firefox": r"Mozilla\Firefox", "zen": "zen", "librewolf": "librewolf",
+             "floorp": "Floorp", "waterfox": r"Waterfox"}
+_DATOS_FF_MAC = {"firefox": "Firefox", "zen": "zen", "librewolf": "librewolf",
+                 "floorp": "Floorp", "waterfox": "Waterfox"}
 _COPIA_FF = os.path.join(tempfile.gettempdir(), "VideraCatch", "cookies_ff")
 
 
 def perfiles_ff(exe):
     """Perfiles del navegador tipo Firefox (según su profiles.ini)."""
-    datos = _DATOS_FF.get(os.path.basename(exe).lower())
+    clave = os.path.splitext(os.path.basename(exe).lower())[0]
+    if ES_MAC:
+        datos = _DATOS_FF_MAC.get(clave)
+        base = os.path.expanduser("~/Library/Application Support")
+    else:
+        datos = _DATOS_FF.get(clave)
+        base = os.environ.get("APPDATA", "")
     if not datos:
         return []
-    raiz = os.path.join(os.environ.get("APPDATA", ""), datos)
+    raiz = os.path.join(base, datos)
     ini = configparser.ConfigParser(interpolation=None)
     try:
         ini.read(os.path.join(raiz, "profiles.ini"), encoding="utf-8")

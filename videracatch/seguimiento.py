@@ -16,6 +16,7 @@ import os
 import subprocess
 
 from .config import NO_WINDOW, RES_DIR
+from .plataforma import EXE
 
 ANCHO_ANALISIS = 480          # px de ancho con que se analiza (sobra para seguir algo)
 FPS_ANALISIS = 30             # como máximo; los videos de 24/25 fps se analizan a su ritmo
@@ -64,7 +65,7 @@ def _nuevo_tracker():
 
 def fps_de(ffmpeg, ruta):
     """fps del video (para analizar a su mismo ritmo, sin cuadros repetidos)."""
-    ffprobe = os.path.join(os.path.dirname(ffmpeg), "ffprobe.exe")
+    ffprobe = os.path.join(os.path.dirname(ffmpeg), "ffprobe" + EXE)
     if not os.path.isfile(ffprobe):
         ffprobe = "ffprobe"
     try:
@@ -80,7 +81,7 @@ def fps_de(ffmpeg, ruta):
 
 def medidas(ffmpeg, ruta):
     """(ancho, alto, segundo en que empieza el video) del archivo."""
-    ffprobe = os.path.join(os.path.dirname(ffmpeg), "ffprobe.exe")
+    ffprobe = os.path.join(os.path.dirname(ffmpeg), "ffprobe" + EXE)
     if not os.path.isfile(ffprobe):
         ffprobe = "ffprobe"
     r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",

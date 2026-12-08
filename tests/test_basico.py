@@ -165,6 +165,7 @@ class Actualizar(unittest.TestCase):
         self.assertFalse(a.es_mas_nueva("v1.3.0", "1.4.0"))
         self.assertFalse(a.es_mas_nueva("", "1.4.0"))
 
+    @unittest.skipUnless(os.name == "nt", "rutas de instalación de Windows")
     def test_portable(self):
         from videracatch import actualizar as a
         local = os.environ.get("LOCALAPPDATA", "")

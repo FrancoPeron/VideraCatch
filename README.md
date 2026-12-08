@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Buscá y descargá videos y música de YouTube, YouTube Music y SoundCloud, y recortá solo la parte que necesitás.</b><br>
-  Programa de escritorio para Windows · con instalador o portable<br>
+  Programa de escritorio para Windows y Mac<br>
   <a href="https://francoperon.github.io/VideraCatch/">Página web</a> · <a href="../../releases/latest">Descargar</a>
 </p>
 
@@ -42,7 +42,7 @@
 
 ## Descargar
 
-Entrá a **[Releases](../../releases/latest)** y elegí una de las dos opciones:
+Entrá a **[Releases](../../releases/latest)** y elegí según tu sistema. En Windows hay dos opciones:
 
 ### Opción 1: instalador (recomendado)
 
@@ -72,6 +72,16 @@ Dejá todos los archivos de la carpeta juntos:
 | `deno.exe` | Motor de JavaScript que yt-dlp necesita para YouTube |
 
 > No pongas la carpeta dentro de `Archivos de programa`: el botón **Actualizar yt-dlp** necesita poder escribir en ella.
+
+### Mac
+
+1. Bajá el `.dmg` según el chip de tu Mac (menú Apple → **Acerca de esta Mac**):
+   - **Chip Apple (M1 a M4):** `VideraCatch-mac-apple-silicon.dmg`
+   - **Intel:** `VideraCatch-mac-intel.dmg`
+2. Abrilo y arrastrá **VideraCatch** a **Aplicaciones**.
+3. La primera vez, como no está firmado por Apple, macOS puede decir que no se puede abrir: andá a **Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente** (o clic derecho sobre la app → **Abrir**).
+
+> **Requisitos:** macOS 11 o más nuevo. Las preferencias quedan en `~/Library/Application Support/VideraCatch` y los videos se guardan en **Películas**. En Mac la app avisa cuando hay versión nueva y abre la página para bajar el `.dmg`.
 
 ## Cómo se usa
 
@@ -225,6 +235,10 @@ Para correrlo sin compilar (con las herramientas en la carpeta del proyecto o en
 py -m pip install -r requirements.txt
 py main.py
 ```
+
+### Versión para Mac
+
+La compila GitHub Actions en sus Mac (`.github/workflows/mac.yml`): pestaña **Actions → Versión para Mac → Run workflow**, y al publicar un Release se suben solos `VideraCatch-mac-apple-silicon.dmg` y `VideraCatch-mac-intel.dmg`. En un Mac propio: `bash build_mac.sh` (usa `VideraCatch-mac.spec` y baja `yt-dlp`, `ffmpeg`/`ffprobe` y `deno` para esa arquitectura). La app no está firmada por Apple: la primera vez hay que abrirla con clic derecho → **Abrir** (o en **Ajustes → Privacidad y seguridad → Abrir igualmente**). Lo propio de cada sistema (carpetas, abrir archivos, fuentes, sonido) está en `videracatch/plataforma.py`.
 
 Pruebas unitarias:
 

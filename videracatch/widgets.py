@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageTk
 from .theme import (BORDER, CONTROL, CONTROL_BORDER, CONTROL_BORDER_HOVER, CONTROL_HOVER, FAINT, MUTED,
                     SURFACE, SURFACE_2, TEXT)
 from . import theme as tema
+from .plataforma import FUENTE, ES_MAC
 from .utils import fmt_tiempo
 
 MIN_SELECCION = 0.5       # segundos
@@ -208,7 +209,7 @@ class Pantalla(tk.Canvas):
         if getattr(self, "_ph_aviso", None) is None or self._ph_aviso.width() != w:
             self._ph_aviso = ImageTk.PhotoImage(Image.new("RGBA", (w, alto), (0, 0, 0, 170)))
         self.create_image(0, 0, image=self._ph_aviso, anchor="nw", tags="eleccion")
-        self.create_text(w // 2, alto // 2, fill="#ffffff", font=("Segoe UI", 10), tags="eleccion",
+        self.create_text(w // 2, alto // 2, fill="#ffffff", font=(FUENTE, 10), tags="eleccion",
                          text="Marcá con el mouse lo que querés seguir (o hacé clic encima)   ·   Esc cancela")
         if self._caja_eleg:
             x0, y0, x1, y1 = self._caja_eleg
@@ -527,7 +528,7 @@ class Pantalla(tk.Canvas):
             self.create_rectangle(0, h // 2 - 22, w, h // 2 + 22, fill="#000000", outline="",
                                   stipple="gray50" if self._src is not None else "")
             self.create_text(w // 2, h // 2, text=self._mensaje, fill=TEXT,
-                             font=("Segoe UI", 11))
+                             font=(FUENTE, 11))
         self._dibujar_esquinas(0, 0, w, h)       # la pantalla entera tiene esquinas redondeadas
         self._dibujar_icono()
         self._dibujar_eleccion()
@@ -537,7 +538,7 @@ class Pantalla(tk.Canvas):
             t = time.perf_counter() - self._t0
             self._pintar_spinner((t * 300) % 360, 40 + 220 * (0.5 - 0.5 * math.cos(t * 2.6)))
             self.create_text(cx, cy + r + 26, text=self._carga_txt, fill=MUTED,
-                             font=("Segoe UI", 10), tags="carga_txt")
+                             font=(FUENTE, 10), tags="carga_txt")
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -620,7 +621,7 @@ class Select(ctk.CTkFrame):
         if self._fuente is not None:
             familia, base = self._fuente.cget("family"), abs(int(self._fuente.cget("size")))
         else:
-            familia, base = "Segoe UI", 13
+            familia, base = FUENTE, 13
         return (familia, -round((tam or base) * s))
 
     def _pintar(self):
@@ -683,7 +684,7 @@ class Select(ctk.CTkFrame):
         top.configure(bg=BORDER)
         caja = tk.Frame(top, bg=SURFACE, bd=0, highlightthickness=0)
         caja.pack(fill="both", expand=True, padx=1, pady=1)
-        fuente = ("Segoe UI", self._tam_lista)
+        fuente = (FUENTE, self._tam_lista)
         for v in self._valores:
             elegido = v == self._valor
             fila = tk.Label(caja, text=("✓  " if elegido else "     ") + v, font=fuente, anchor="w",
@@ -831,7 +832,7 @@ class LineaDeTiempo(tk.Canvas):
         s = self.s
         c = self.create_rectangle
         self.i_vacio = c(0, 0, 0, 0, fill=SURFACE_2, outline="", tags="vacio")
-        self.i_vacio_txt = self.create_text(0, 0, fill=FAINT, font=("Segoe UI", 10), tags="vacio",
+        self.i_vacio_txt = self.create_text(0, 0, fill=FAINT, font=(FUENTE, 10), tags="vacio",
                                             text="La línea de tiempo aparece cuando el editor está listo")
         self.i_fondo = c(0, 0, 0, 0, fill="#111114", outline="", tags="ed")
         self.i_sel_fondo = c(0, 0, 0, 0, fill=SURFACE_2, outline="", tags="ed")
@@ -841,12 +842,12 @@ class LineaDeTiempo(tk.Canvas):
         self.i_manijas = [c(0, 0, 0, 0, tags="ed") for _ in range(2)]
         self.i_agarres = [self.create_line(0, 0, 0, 0, width=max(1, round(2 * s)),
                                            tags="ed") for _ in range(6)]
-        self.i_dur = self.create_text(0, 0, font=("Segoe UI", 9, "bold"), tags="ed")
+        self.i_dur = self.create_text(0, 0, font=(FUENTE, 9, "bold"), tags="ed")
         self.aplicar_acento()
         self.i_cab_linea = self.create_line(0, 0, 0, 0, fill="#ffffff", width=max(1, round(2 * s)),
                                             tags="ed")
         self.i_cab_punta = self.create_polygon(0, 0, 0, 0, 0, 0, fill="#ffffff", outline="", tags="ed")
-        self.i_regla = [self.create_text(0, 0, fill=FAINT, font=("Segoe UI", 9), tags="ed",
+        self.i_regla = [self.create_text(0, 0, fill=FAINT, font=(FUENTE, 9), tags="ed",
                                          anchor="w" if i == 0 else ("e" if i == 4 else "center"))
                         for i in range(5)]
         # Barra de desplazamiento del zoom (solo con zoom)
@@ -897,12 +898,23 @@ class LineaDeTiempo(tk.Canvas):
         largo = (self.v1 - self.v0) / factor
         self.set_vista(centro - f * largo, centro - f * largo + largo)
 
+    def _rueda_frenada(self, e):
+        """El trackpad del Mac manda decenas de eventos chicos por gesto: se toma uno cada 50 ms."""
+        if not e.delta:
+            return True
+        if ES_MAC:
+            ahora = time.perf_counter()
+            if ahora - getattr(self, "_ult_rueda", 0.0) < 0.05:
+                return True
+            self._ult_rueda = ahora
+        return False
+
     def _rueda(self, e):
-        if self.dur:
+        if self.dur and not self._rueda_frenada(e):
             self.acercar(1.25 if e.delta > 0 else 1 / 1.25, self._t(e.x))
 
     def _desplazar_rueda(self, e):
-        if self.dur and self.zoom > 1.001:
+        if self.dur and self.zoom > 1.001 and not self._rueda_frenada(e):
             paso = (self.v1 - self.v0) * 0.15 * (-1 if e.delta > 0 else 1)
             self.set_vista(self.v0 + paso, self.v1 + paso)
 
@@ -1239,7 +1251,7 @@ class Tooltip:
         v.wm_overrideredirect(True)
         v.attributes("-topmost", True)
         v.configure(bg=CONTROL_BORDER)
-        tk.Label(v, text=texto, justify="left", bg=SURFACE_2, fg=TEXT, font=("Segoe UI", 10),
+        tk.Label(v, text=texto, justify="left", bg=SURFACE_2, fg=TEXT, font=(FUENTE, 10),
                  wraplength=round(self.ancho * s), padx=round(12 * s), pady=round(9 * s)).pack(padx=1, pady=1)
         v.update_idletasks()
         w = self.widget

@@ -2,3 +2,4 @@ customtkinter>=5.2
 pillow>=10.0
 opencv-python-headless>=4.10
 pyinstaller>=6.10
+sounddevice>=0.4; sys_platform == "darwin"      # audio de la vista previa en Mac

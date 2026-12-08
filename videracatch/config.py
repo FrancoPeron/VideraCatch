@@ -3,10 +3,13 @@
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
+
+from .plataforma import ES_MAC, EXE, NO_WINDOW, carpeta_datos, carpeta_usuario
+
+__all__ = ["NO_WINDOW"]  # se usa desde los demás módulos
 
 APP = "VideraCatch"
 
@@ -19,22 +22,43 @@ else:
 WORDMARK_PNG = os.path.join(RES_DIR, "assets", "wordmark.png")
 ICONO = os.path.join(RES_DIR, "assets", "videracatch.ico")
 
-NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+CONFIG_DIR = carpeta_datos(APP)
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 
 
 def _bin(nombre):
-    local = os.path.join(BASE_DIR, nombre + ".exe")
+    local = os.path.join(BASE_DIR, nombre + EXE)
     return local if os.path.isfile(local) else (shutil.which(nombre) or nombre)
 
 
+def _ytdlp_mac(incluido):
+    """En Mac la app no puede modificarse a sí misma (está firmada y suele estar en
+    Aplicaciones): yt-dlp se usa desde una copia en la carpeta de datos, que es la que
+    actualiza el botón «yt-dlp». Si la app trae uno más nuevo (se actualizó), se vuelve a copiar."""
+    if not os.path.isfile(incluido):
+        return incluido
+    copia = os.path.join(CONFIG_DIR, "bin", "yt-dlp")
+    try:
+        if not os.path.isfile(copia) or os.path.getmtime(incluido) > os.path.getmtime(copia) + 1:
+            os.makedirs(os.path.dirname(copia), exist_ok=True)
+            shutil.copyfile(incluido, copia + ".tmp")          # sin atributos (cuarentena)
+            os.chmod(copia + ".tmp", 0o755)
+            os.replace(copia + ".tmp", copia)
+        return copia
+    except OSError:
+        return incluido
+
+
 YTDLP = _bin("yt-dlp")
+if ES_MAC and getattr(sys, "frozen", False):
+    YTDLP = _ytdlp_mac(YTDLP)
 FFMPEG = _bin("ffmpeg")
 FFMPEG_DIR = os.path.dirname(FFMPEG) if os.path.isfile(FFMPEG) else None
 
 
 def _js_runtime_args():
-    """yt-dlp necesita un motor JS para YouTube. Usa el deno.exe incluido; si no, Node."""
-    deno_local = os.path.join(BASE_DIR, "deno.exe")
+    """yt-dlp necesita un motor JS para YouTube. Usa el deno incluido; si no, Node."""
+    deno_local = os.path.join(BASE_DIR, "deno" + EXE)
     if os.path.isfile(deno_local):
         return ["--js-runtimes", f"deno:{deno_local}"]
     if shutil.which("deno"):
@@ -45,9 +69,6 @@ def _js_runtime_args():
 
 JS_ARGS = _js_runtime_args()
 
-APPDATA = os.environ.get("APPDATA", os.path.expanduser("~"))
-CONFIG_DIR = os.path.join(APPDATA, APP)
-CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 TEMP_RAIZ = os.path.join(tempfile.gettempdir(), APP)
 TEMP_DIR = os.path.join(TEMP_RAIZ, str(os.getpid()))
 
@@ -72,14 +93,12 @@ def _carpeta_conocida(guid_txt, defecto):
 
 def carpeta_videos():
     """Carpeta «Videos» del usuario: destino por defecto de las descargas."""
-    return _carpeta_conocida("{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
-                             os.path.join(os.path.expanduser("~"), "Videos"))
+    return _carpeta_conocida("{18989B1D-99B5-455B-841C-AB7C74E4DDFC}", carpeta_usuario("videos"))
 
 
 def carpeta_musica():
     """Carpeta «Música» del usuario: destino por defecto de los audios."""
-    return _carpeta_conocida("{4BD8D571-6D19-48D3-BE97-422220080E43}",
-                             os.path.join(os.path.expanduser("~"), "Music"))
+    return _carpeta_conocida("{4BD8D571-6D19-48D3-BE97-422220080E43}", carpeta_usuario("musica"))
 
 
 def cargar_config():

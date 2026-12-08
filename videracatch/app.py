@@ -27,6 +27,7 @@ from .config import (APP, CONFIG_DIR, carpeta_musica, FFMPEG, ICONO, NO_WINDOW, 
 from .audio import ListaAudio
 from .iconos import icono
 from .audio import boton_escucha, boton_play_grande
+from .plataforma import ES_WIN, FUENTE, FUENTE_MONO, abrir, mostrar_en_carpeta
 from .player import PreEscucha, Reproduccion, ReproduccionAudio, ReproduccionStream, StreamAudio
 from .theme import (BG, BORDER, CONTROL, CONTROL_BORDER, CONTROL_HOVER, ERR, FAINT, MUTED, OK, SURFACE,
                     SURFACE_2, TEXT)
@@ -65,8 +66,8 @@ class VideraCatch(ctk.CTk):
                       f"+{max(0, (alto_pant - alto - 90) // 2)}")
         self.minsize(1000, 620)
         if ancho_pant <= 1280 + 40 or alto_pant <= 720 + 120:
-            self.after(0, lambda: self.state("zoomed"))
-        if os.path.isfile(ICONO):
+            self.after(0, self._maximizar)
+        if ES_WIN and os.path.isfile(ICONO):             # en Mac el ícono lo pone la .app
             try:
                 self.iconbitmap(ICONO)
             except tk.TclError:
@@ -170,18 +171,18 @@ class VideraCatch(ctk.CTk):
         self.cola = queue.Queue()
         self._log_pendiente = []
 
-        self.f_word = ctk.CTkFont("Segoe UI", 22)
-        self.f_word_b = ctk.CTkFont("Segoe UI", 22, "bold")
-        self.f_label = ctk.CTkFont("Segoe UI", 12)
-        self.f_small = ctk.CTkFont("Segoe UI", 11)
-        self.f_caps = ctk.CTkFont("Segoe UI", 10, "bold")
-        self.f_body = ctk.CTkFont("Segoe UI", 14)
-        self.f_video = ctk.CTkFont("Segoe UI", 15, "bold")
-        self.f_btn = ctk.CTkFont("Segoe UI", 15, "bold")
-        self.f_btn_tab = ctk.CTkFont("Segoe UI", 13, "bold")
-        self.f_pista = ctk.CTkFont("Segoe UI", 13, "bold")
-        self.f_mono = ctk.CTkFont("Consolas", 11)
-        self.f_time = ctk.CTkFont("Consolas", 13)
+        self.f_word = ctk.CTkFont(FUENTE, 22)
+        self.f_word_b = ctk.CTkFont(FUENTE, 22, "bold")
+        self.f_label = ctk.CTkFont(FUENTE, 12)
+        self.f_small = ctk.CTkFont(FUENTE, 11)
+        self.f_caps = ctk.CTkFont(FUENTE, 10, "bold")
+        self.f_body = ctk.CTkFont(FUENTE, 14)
+        self.f_video = ctk.CTkFont(FUENTE, 15, "bold")
+        self.f_btn = ctk.CTkFont(FUENTE, 15, "bold")
+        self.f_btn_tab = ctk.CTkFont(FUENTE, 13, "bold")
+        self.f_pista = ctk.CTkFont(FUENTE, 13, "bold")
+        self.f_mono = ctk.CTkFont(FUENTE_MONO, 11)
+        self.f_time = ctk.CTkFont(FUENTE_MONO, 13)
 
         self._construir()
         _hilo(self._trabajador_scrub)
@@ -433,7 +434,7 @@ class VideraCatch(ctk.CTk):
     def _menu_oscuro(self, padre=None):
         return tk.Menu(padre or self, tearoff=0, bg=SURFACE, fg=TEXT, activebackground=CONTROL_HOVER,
                        activeforeground=TEXT, disabledforeground=FAINT, selectcolor=tema.SEL, bd=0,
-                       font=("Segoe UI", 10))
+                       font=(FUENTE, 10))
 
     def _opciones_navegador(self, menu):
         """Un ítem por navegador instalado; el predeterminado de Windows va primero."""
@@ -1222,10 +1223,16 @@ class VideraCatch(ctk.CTk):
             self.tarjeta_fin.grid_remove()
             self._res.grid()
 
+    def _maximizar(self):
+        try:
+            self.state("zoomed")
+        except tk.TclError:                             # algunos Tk de Mac no lo aceptan
+            pass
+
     def _abrir_archivo(self):
         if self.ultimo_archivo and os.path.isfile(self.ultimo_archivo):
             try:
-                os.startfile(self.ultimo_archivo)
+                abrir(self.ultimo_archivo)
                 return
             except OSError:
                 pass
@@ -2098,10 +2105,13 @@ class VideraCatch(ctk.CTk):
         self.l_carpeta.configure(text=f"Guardar en  {ruta}")
 
     def _abrir_carpeta(self):
-        if self.ultimo_archivo and os.path.isfile(self.ultimo_archivo):
-            subprocess.Popen(["explorer", "/select,", os.path.normpath(self.ultimo_archivo)])
-        elif os.path.isdir(self.carpeta):
-            os.startfile(self.carpeta)
+        try:
+            if self.ultimo_archivo and os.path.isfile(self.ultimo_archivo):
+                mostrar_en_carpeta(self.ultimo_archivo)
+            elif os.path.isdir(self.carpeta):
+                abrir(self.carpeta)
+        except OSError:
+            pass
 
     def _vista_principal(self):
         if self.editando and not self._editor_listo():
@@ -2541,9 +2551,9 @@ class VideraCatch(ctk.CTk):
             return
         try:
             if carpeta:
-                subprocess.Popen(["explorer", "/select,", os.path.normpath(ruta)])
+                mostrar_en_carpeta(ruta)
             else:
-                os.startfile(ruta)
+                abrir(ruta)
         except OSError:
             pass
 
@@ -2739,9 +2749,9 @@ class VideraCatch(ctk.CTk):
             titulo, meta = "Ningún tema todavía", "Buscá un tema y tocá «Descargar»"
         ancho_txt = min(W - 48 * s, 680 * s)
         t = c.create_text(W / 2, y0 + lado + 18 * s, text=titulo, fill=TEXT, anchor="n", justify="center",
-                          width=ancho_txt, font=("Segoe UI", -round(22 * s), "bold"))
+                          width=ancho_txt, font=(FUENTE, -round(22 * s), "bold"))
         c.create_text(W / 2, c.bbox(t)[3] + 5 * s, text=meta, fill="#b9b9c2", anchor="n", justify="center",
-                      width=ancho_txt, font=("Segoe UI", -round(14 * s)))
+                      width=ancho_txt, font=(FUENTE, -round(14 * s)))
         # Play grande, montado sobre la esquina de la portada
         if p:
             tam = int(max(46 * s, min(76 * s, lado * 0.2)))
@@ -2989,7 +2999,7 @@ class VideraCatch(ctk.CTk):
                 return [], self._AVISO_COOKIES
             return [], (ultima[-1] if ultima else "Error desconocido").replace("ERROR: ", "")
         except OSError:
-            return [], "No se encontró yt-dlp.exe"
+            return [], "No se encontró yt-dlp"
         except subprocess.TimeoutExpired:
             return [], "Tiempo de espera agotado"
         except ValueError:
@@ -3521,7 +3531,7 @@ class VideraCatch(ctk.CTk):
         try:
             proc = _popen(ytdlp.cmd_info(url, ipv4), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError:
-            self.cola.put(("info_error", url, "No se encontró yt-dlp.exe"))
+            self.cola.put(("info_error", url, "No se encontró yt-dlp"))
             return
         if url != self._info_url:            # el usuario ya cambió de link
             matar_arbol(proc)
@@ -4106,7 +4116,7 @@ class VideraCatch(ctk.CTk):
         try:
             proc = _popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=1)
         except OSError:
-            self.cola.put(("fin", -1, "No se encontró yt-dlp.exe junto al programa."))
+            self.cola.put(("fin", -1, "No se encontró yt-dlp junto al programa."))
             return
         self.proceso = proc
         if self.cancelado:                   # canceló mientras arrancaba
@@ -4144,7 +4154,7 @@ class VideraCatch(ctk.CTk):
         try:
             proc = _popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=1)
         except OSError:
-            self.cola.put(("fin", -1, "No se encontró ffmpeg.exe junto al programa."))
+            self.cola.put(("fin", -1, "No se encontró ffmpeg junto al programa."))
             return
         self.proceso = proc
         if self.cancelado:

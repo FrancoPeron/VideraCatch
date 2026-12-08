@@ -139,8 +139,9 @@ def _escritorio():
 
 
 def puede_instalar():
-    """Solo el programa compilado se puede actualizar solo (desde el código, no hay .exe)."""
-    return bool(getattr(sys, "frozen", False))
+    """Solo el programa compilado de Windows se actualiza solo (desde el código no hay .exe;
+    en Mac se abre la página del release para bajar el .dmg nuevo)."""
+    return bool(getattr(sys, "frozen", False)) and os.name == "nt"
 
 
 def carpeta_programa():

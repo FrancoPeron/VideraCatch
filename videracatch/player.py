@@ -1,4 +1,5 @@
-"""Reproducción de la vista previa: video con ffmpeg (fotogramas crudos) + audio WAV con winsound."""
+"""Reproducción de la vista previa: video con ffmpeg (fotogramas crudos) + audio WAV con winsound
+(en Mac, afplay y sounddevice hacen lo mismo)."""
 
 import itertools
 import os
@@ -10,8 +11,24 @@ from .config import FFMPEG, NO_WINDOW, TEMP_DIR
 
 try:
     import winsound
-except ImportError:          # fuera de Windows: reproducción sin sonido
-    winsound = None
+except ImportError:          # fuera de Windows: afplay (Mac) imita lo poco que se usa de winsound
+    import shutil
+
+    class _WinsoundMac:
+        """PlaySound(archivo, flags) suena en segundo plano; PlaySound(None, 0) lo corta.
+        Igual que winsound, hay un solo sonido a la vez."""
+        SND_FILENAME, SND_ASYNC, SND_NODEFAULT = 0x20000, 0x1, 0x2
+        _proc = None
+
+        def PlaySound(self, archivo, _flags):
+            if self._proc is not None and self._proc.poll() is None:
+                self._proc.kill()
+            self._proc = None
+            if archivo:
+                self._proc = subprocess.Popen(["afplay", archivo], stdout=subprocess.DEVNULL,
+                                              stderr=subprocess.DEVNULL)
+
+    winsound = _WinsoundMac() if shutil.which("afplay") else None
 
 FPS_PREVIEW = 25
 MAX_AUDIO_PREVIEW = 10 * 60  # segundos de audio que se preparan por reproducción
@@ -240,7 +257,7 @@ class ReproduccionAudio:
 
 # ── Reproducción desde internet (vista previa sin bajar nada) ─────────────
 
-class _SalidaAudio:
+class _SalidaWaveOut:
     """Audio PCM 16 bits estéreo a 44,1 kHz por waveOut de Windows, a medida que llega
     (winsound solo reproduce archivos enteros). posicion() es el reloj de lo que ya sonó."""
 
@@ -318,6 +335,61 @@ class _SalidaAudio:
             self.winmm.waveOutUnprepareHeader(self.h, ct.byref(hdr), ct.sizeof(hdr))
         self._usados = []
         self.winmm.waveOutClose(self.h)
+
+
+class _SalidaSD:
+    """La misma salida que _SalidaWaveOut, con sounddevice (PortAudio) para Mac y Linux:
+    el callback toma lo encolado y lleva la cuenta de lo que ya pasó a los parlantes."""
+
+    TASA = _SalidaWaveOut.TASA
+    BLOQUE = _SalidaWaveOut.BLOQUE
+    BUFERES = _SalidaWaveOut.BUFERES
+
+    def __init__(self):
+        try:
+            import sounddevice as sd
+            self._buf = bytearray()
+            self._lock = threading.Lock()
+            self.consumido = 0
+            self.escrito = 0
+            self._st = sd.RawOutputStream(samplerate=self.TASA, channels=2, dtype="int16",
+                                          callback=self._cb)
+            self._st.start()
+        except Exception as e:                       # sin PortAudio o sin dispositivo
+            raise OSError(f"No se pudo abrir la salida de audio: {e}") from e
+
+    def _cb(self, salida, _cuadros, _tiempo, _estado):
+        n = len(salida)
+        with self._lock:
+            k = min(n, len(self._buf))
+            salida[:k] = self._buf[:k]
+            del self._buf[:k]
+            self.consumido += k
+        if k < n:
+            salida[k:] = b"\0" * (n - k)
+
+    def escribir(self, datos):
+        while len(self._buf) >= self.BLOQUE * self.BUFERES:
+            time.sleep(0.01)
+        with self._lock:
+            self._buf += datos
+        self.escrito += len(datos)
+
+    def pendiente(self):
+        return bool(self._buf)
+
+    def posicion(self):
+        return max(0.0, self.consumido / (self.TASA * 4) - self._st.latency)
+
+    def cerrar(self):
+        try:
+            self._st.stop()
+            self._st.close()
+        except Exception as e:
+            raise OSError(str(e)) from e
+
+
+_SalidaAudio = _SalidaWaveOut if os.name == "nt" else _SalidaSD
 
 
 class ReproduccionStream:

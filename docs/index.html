@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VideraCatch · Bajá videos y música, recortá solo lo que necesitás</title>
-<meta name="description" content="Programa gratis para Windows: buscá en YouTube, YouTube Music y SoundCloud, descargá en video o MP3 y recortá la parte exacta. Pasá videos a vertical con seguimiento automático.">
+<meta name="description" content="Programa gratis para Windows y Mac: buscá en YouTube, YouTube Music y SoundCloud, descargá en video o MP3 y recortá la parte exacta. Pasá videos a vertical con seguimiento automático.">
 <link rel="icon" type="image/png" href="img/icono.png">
 <meta property="og:title" content="VideraCatch">
-<meta property="og:description" content="Bajá videos y música, recortá solo lo que necesitás. Gratis para Windows.">
+<meta property="og:description" content="Bajá videos y música, recortá solo lo que necesitás. Gratis para Windows y Mac.">
 <meta property="og:image" content="img/editor.jpg">
 <style>
   :root {
@@ -127,7 +127,8 @@
   .paso p { margin: 0; color: var(--muted); font-size: 15px; }
 
   /* Descarga */
-  .descargas { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 880px; margin: 0 auto; }
+  .descargas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; max-width: 1080px; margin: 0 auto; }
+  .opcion .botones { display: flex; gap: 8px; flex-wrap: wrap; }
   .opcion { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 30px;
             display: flex; flex-direction: column; gap: 10px; }
   .opcion.recomendada { border-color: rgba(245, 197, 24, .5); }
@@ -135,7 +136,7 @@
   .opcion h3 { margin: 0; font-size: 22px; }
   .opcion p { margin: 0 0 12px; color: var(--muted); font-size: 15px; flex: 1; }
   .opcion .btn { align-self: flex-start; }
-  .nota { max-width: 880px; margin: 18px auto 0; color: var(--faint); font-size: 14px; text-align: center; }
+  .nota { max-width: 880px; margin: 14px auto 0; color: var(--faint); font-size: 14px; text-align: center; }
   .nota b { color: var(--muted); font-weight: 600; }
 
   /* Preguntas */
@@ -154,6 +155,7 @@
 
   @media (max-width: 900px) {
     .grilla, .pasos { grid-template-columns: 1fr 1fr; }
+    .descargas { grid-template-columns: 1fr; max-width: 560px; }
     .destacado { grid-template-columns: 1fr; padding: 32px; gap: 32px; }
   }
   @media (max-width: 640px) {
@@ -194,13 +196,16 @@
     <p class="bajada">Un solo buscador para YouTube, YouTube Music y SoundCloud. Mirá la vista previa al instante,
       marcá el pedazo exacto y descargalo en video o MP3, también en vertical para tus redes.</p>
     <div class="acciones">
-      <a class="btn primario" href="https://github.com/FrancoPeron/VideraCatch/releases/latest/download/VideraCatch-Setup.exe">
+      <a class="btn primario" id="bajar-win" href="https://github.com/FrancoPeron/VideraCatch/releases/latest/download/VideraCatch-Setup.exe">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.1 10.4 4v7.2H3V5.1Zm0 13.8 7.4 1.1v-7.1H3v6Zm8.2 1.2L21 21.5v-8.6h-9.8v7.2Zm0-16.2v7.3H21V2.5l-9.8 1.4Z"/></svg>
         Descargar para Windows
       </a>
-      <a class="btn secundario" href="#funciones">Ver qué hace</a>
+      <a class="btn secundario" id="bajar-mac" href="#descargar-mac">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4.1ZM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5Z"/></svg>
+        Descargar para Mac
+      </a>
     </div>
-    <div class="datos"><span>Gratis</span><span>Windows 10 y 11</span><span>Sin publicidad</span><span>Código público en GitHub</span></div>
+    <div class="datos"><span>Gratis</span><span>Windows y Mac</span><span>Sin publicidad</span><span>Código público en GitHub</span></div>
 
     <div class="captura">
       <img src="img/editor.jpg" alt="El editor de VideraCatch: video con un encuadre vertical 9:16, línea de tiempo con la parte elegida y el botón Descargar recorte" width="1366" height="697">
@@ -299,7 +304,7 @@
   <div class="wrap">
     <div class="titulo">
       <small>Descargar</small>
-      <h2>Gratis, para Windows</h2>
+      <h2>Gratis, para Windows y Mac</h2>
       <p>No hace falta instalar nada más: yt-dlp, ffmpeg y todo lo necesario ya vienen incluidos.</p>
     </div>
     <div class="descargas">
@@ -315,8 +320,18 @@
         <p>Un .zip para descomprimir donde quieras, por ejemplo en un pendrive, y abrir VideraCatch.exe.</p>
         <a class="btn secundario" href="https://github.com/FrancoPeron/VideraCatch/releases/latest/download/VideraCatch_portable.zip">Descargar .zip</a>
       </div>
+      <div class="opcion" id="descargar-mac">
+        <span class="tipo">macOS 11 o más nuevo</span>
+        <h3>Mac</h3>
+        <p>Abrí el .dmg y arrastrá VideraCatch a Aplicaciones. Elegí según el chip de tu Mac (menú Apple → Acerca de esta Mac).</p>
+        <div class="botones">
+          <a class="btn primario chico" href="https://github.com/FrancoPeron/VideraCatch/releases/latest/download/VideraCatch-mac-apple-silicon.dmg"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4.1ZM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5Z"/></svg> Chip Apple (M1 a M4)</a>
+          <a class="btn secundario chico" href="https://github.com/FrancoPeron/VideraCatch/releases/latest/download/VideraCatch-mac-intel.dmg">Intel</a>
+        </div>
+      </div>
     </div>
     <p class="nota"><b>Windows 10 u 11 de 64 bits.</b> Como el programa no está firmado, la primera vez Windows puede mostrar «Windows protegió su PC»: tocá <b>Más información → Ejecutar de todas formas</b>.</p>
+    <p class="nota"><b>Mac:</b> tampoco está firmado por Apple. Si la primera vez dice que no se puede abrir, andá a <b>Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente</b> (o clic derecho sobre la app → <b>Abrir</b>).</p>
   </div>
 </section>
 
@@ -341,11 +356,11 @@
       </details>
       <details>
         <summary>¿Funciona en Mac o Linux?</summary>
-        <p>Por ahora solo en Windows 10 y 11 de 64 bits.</p>
+        <p>Sí en Mac: hay versión para Mac con chip Apple y con Intel (macOS 11 o más nuevo). En Linux todavía no.</p>
       </details>
       <details>
         <summary>¿Es seguro?</summary>
-        <p>El código está publicado en GitHub para que cualquiera lo revise. El aviso de Windows aparece porque el programa no tiene firma digital (cuesta dinero), no porque tenga algo raro.</p>
+        <p>El código está publicado en GitHub para que cualquiera lo revise. Los avisos de Windows y Mac aparecen porque el programa no tiene firma digital (cuesta dinero), no porque tenga algo raro.</p>
       </details>
       <details>
         <summary>¿Qué puedo descargar?</summary>
@@ -366,6 +381,13 @@
 <script>
   const nav = document.getElementById("nav");
   addEventListener("scroll", () => nav.classList.toggle("borde", scrollY > 8), { passive: true });
+  // En una Mac, el botón principal es el de Mac (lleva a elegir el chip)
+  if (/Mac/.test(navigator.platform || navigator.userAgent)) {
+    const win = document.getElementById("bajar-win"), mac = document.getElementById("bajar-mac");
+    win.classList.replace("primario", "secundario");
+    mac.classList.replace("secundario", "primario");
+    win.before(mac);
+  }
 </script>
 </body>
 </html>
