@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VideraCatch · Bajá videos y música, recortá solo lo que necesitás</title>
+<meta name="description" content="Programa gratis para Windows: buscá en YouTube, YouTube Music y SoundCloud, descargá en video o MP3 y recortá la parte exacta. Pasá videos a vertical con seguimiento automático.">
+<link rel="icon" type="image/png" href="img/icono.png">
+<meta property="og:title" content="VideraCatch">
+<meta property="og:description" content="Bajá videos y música, recortá solo lo que necesitás. Gratis para Windows.">
+<meta property="og:image" content="img/editor.jpg">
+<style>
+  :root {
+    --bg: #0e0e10; --surface: #17171a; --surface-2: #1d1d21; --border: #2a2a30;
+    --text: #ededef; --muted: #8b8b93; --faint: #5a5a62;
+    --accent: #f5c518; --white: #f2f2f4;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  img { max-width: 100%; display: block; }
+  .wrap { width: min(1120px, 100% - 48px); margin: 0 auto; }
+
+  /* Navegación */
+  nav { position: sticky; top: 0; z-index: 10; background: rgba(14, 14, 16, .82);
+        backdrop-filter: blur(12px); border-bottom: 1px solid transparent; transition: border-color .2s; }
+  nav.borde { border-bottom-color: var(--border); }
+  nav .wrap { display: flex; align-items: center; gap: 28px; height: 68px; }
+  nav .logo img { height: 30px; width: auto; }
+  nav .links { display: flex; gap: 24px; margin-left: auto; }
+  nav .links a { color: var(--muted); text-decoration: none; font-size: 15px; }
+  nav .links a:hover { color: var(--text); }
+
+  /* Botones */
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 12px 22px; border-radius: 10px;
+         font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--border);
+         transition: background .15s, transform .15s; }
+  .btn:hover { transform: translateY(-1px); }
+  .btn svg { width: 18px; height: 18px; flex: none; }
+  .btn.primario { background: var(--white); color: var(--bg); border-color: var(--white); }
+  .btn.primario:hover { background: #d0d0d6; }
+  .btn.secundario { background: var(--surface); color: var(--text); }
+  .btn.secundario:hover { background: var(--surface-2); }
+  .btn.chico { padding: 8px 16px; font-size: 14px; }
+
+  /* Hero */
+  .hero { padding: 88px 0 40px; text-align: center; position: relative; }
+  .hero::before { content: ""; position: absolute; inset: -40px 0 auto; height: 520px; z-index: -1;
+                  background: radial-gradient(600px 300px at 50% 0, rgba(245, 197, 24, .13), transparent 70%); }
+  .etiqueta { display: inline-block; padding: 5px 14px; border: 1px solid var(--border); border-radius: 99px;
+              color: var(--muted); font-size: 13px; margin-bottom: 26px; background: var(--surface); }
+  .etiqueta b { color: var(--accent); font-weight: 600; }
+  h1 { font-size: clamp(36px, 6vw, 64px); line-height: 1.08; letter-spacing: -.02em; margin: 0 auto 22px; max-width: 900px; }
+  h1 .acento { color: var(--accent); }
+  .hero p.bajada { font-size: clamp(17px, 2vw, 20px); color: var(--muted); max-width: 680px; margin: 0 auto 34px; }
+  .acciones { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .datos { margin-top: 18px; color: var(--faint); font-size: 14px; }
+  .datos span + span::before { content: "·"; margin: 0 10px; }
+
+  .captura { margin: 64px auto 0; max-width: 1040px; border-radius: 16px; padding: 10px;
+             background: linear-gradient(180deg, #232328, #151518); border: 1px solid var(--border);
+             box-shadow: 0 40px 120px -30px rgba(245, 197, 24, .18), 0 30px 80px rgba(0, 0, 0, .6); }
+  .captura img { border-radius: 9px; width: 100%; height: auto; }
+
+  .servicios { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 48px; }
+  .servicios span { padding: 8px 16px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border);
+                    font-size: 14px; color: var(--muted); display: inline-flex; align-items: center; gap: 8px; }
+  .servicios i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  /* Secciones */
+  section { padding: 96px 0 0; }
+  .titulo { text-align: center; margin-bottom: 48px; }
+  .titulo small { color: var(--accent); font-weight: 600; letter-spacing: .12em; text-transform: uppercase; font-size: 12px; }
+  .titulo h2 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; margin: 10px 0 12px; letter-spacing: -.01em; }
+  .titulo p { color: var(--muted); max-width: 620px; margin: 0 auto; }
+
+  .grilla { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .tarjeta { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 26px; }
+  .tarjeta .ico { width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center;
+                  background: rgba(245, 197, 24, .1); color: var(--accent); margin-bottom: 18px; }
+  .tarjeta .ico svg { width: 22px; height: 22px; }
+  .tarjeta h3 { margin: 0 0 8px; font-size: 18px; }
+  .tarjeta p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  /* Destacado: horizontal → vertical */
+  .destacado { display: grid; grid-template-columns: 1.1fr 1fr; gap: 56px; align-items: center;
+               background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 56px; }
+  .destacado h2 { font-size: clamp(26px, 3.4vw, 36px); line-height: 1.15; margin: 10px 0 16px; }
+  .destacado p { color: var(--muted); margin: 0 0 14px; }
+  .destacado ul { padding: 0; margin: 22px 0 0; list-style: none; display: grid; gap: 10px; }
+  .destacado li { display: flex; gap: 10px; color: var(--text); font-size: 15px; }
+  .destacado li::before { content: "✓"; color: var(--accent); font-weight: 700; }
+  .escena { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden;
+            background: linear-gradient(180deg, #3a5f8a 0%, #8fb6d8 52%, #4c7a3b 52%, #2f5426 100%); }
+  .escena .sol { position: absolute; width: 14%; aspect-ratio: 1; border-radius: 50%; background: #ffe9a3;
+                 top: 14%; left: 72%; box-shadow: 0 0 40px #ffe9a3; }
+  .escena .loma { position: absolute; bottom: 30%; left: -10%; width: 70%; height: 30%; border-radius: 50%;
+                  background: #5d8f49; }
+  .escena .persona { position: absolute; bottom: 22%; width: 9%; height: 42%; animation: correr 7s ease-in-out infinite; }
+  .escena .persona::before { content: ""; position: absolute; top: 0; left: 22%; width: 56%; aspect-ratio: 1;
+                             border-radius: 50%; background: #f1c9a5; }
+  .escena .persona::after { content: ""; position: absolute; top: 26%; left: 0; width: 100%; height: 74%;
+                            border-radius: 10px 10px 4px 4px; background: linear-gradient(#e2473f 0 55%, #23324d 55%); }
+  .escena .encuadre { position: absolute; top: 0; bottom: 0; width: 31.6%; border: 3px solid var(--accent);
+                      box-shadow: 0 0 0 999px rgba(0, 0, 0, .55); animation: encuadrar 7s ease-in-out infinite; }
+  .escena .encuadre::before, .escena .encuadre::after { content: ""; position: absolute; inset: 0;
+      background: linear-gradient(90deg, transparent calc(33.3% - .5px), rgba(255,255,255,.35) calc(33.3% - .5px) calc(33.3% + .5px), transparent calc(33.3% + .5px) calc(66.6% - .5px), rgba(255,255,255,.35) calc(66.6% - .5px) calc(66.6% + .5px), transparent calc(66.6% + .5px)); }
+  .escena .encuadre::after { background: linear-gradient(180deg, transparent calc(33.3% - .5px), rgba(255,255,255,.35) calc(33.3% - .5px) calc(33.3% + .5px), transparent calc(33.3% + .5px) calc(66.6% - .5px), rgba(255,255,255,.35) calc(66.6% - .5px) calc(66.6% + .5px), transparent calc(66.6% + .5px)); }
+  .escena .rotulo { position: absolute; top: 10px; left: 10px; font-size: 12px; padding: 3px 9px; border-radius: 6px;
+                    background: rgba(0, 0, 0, .6); color: var(--accent); font-weight: 600; }
+  @keyframes correr   { 0%, 100% { left: 12%; } 50% { left: 78%; } }
+  @keyframes encuadrar { 0%, 100% { left: 0.7%; } 50% { left: 67.7%; } }
+
+  /* Pasos */
+  .pasos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; counter-reset: paso; }
+  .paso { position: relative; padding: 28px 26px 26px; border-radius: var(--radius); border: 1px solid var(--border); }
+  .paso::before { counter-increment: paso; content: counter(paso); display: grid; place-items: center;
+                  width: 34px; height: 34px; border-radius: 50%; background: var(--white); color: var(--bg);
+                  font-weight: 700; margin-bottom: 16px; }
+  .paso h3 { margin: 0 0 6px; font-size: 18px; }
+  .paso p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  /* Descarga */
+  .descargas { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 880px; margin: 0 auto; }
+  .opcion { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 30px;
+            display: flex; flex-direction: column; gap: 10px; }
+  .opcion.recomendada { border-color: rgba(245, 197, 24, .5); }
+  .opcion .tipo { font-size: 12px; color: var(--accent); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+  .opcion h3 { margin: 0; font-size: 22px; }
+  .opcion p { margin: 0 0 12px; color: var(--muted); font-size: 15px; flex: 1; }
+  .opcion .btn { align-self: flex-start; }
+  .nota { max-width: 880px; margin: 18px auto 0; color: var(--faint); font-size: 14px; text-align: center; }
+  .nota b { color: var(--muted); font-weight: 600; }
+
+  /* Preguntas */
+  .preguntas { max-width: 780px; margin: 0 auto; display: grid; gap: 10px; }
+  details { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0 22px; }
+  summary { cursor: pointer; list-style: none; padding: 18px 0; font-weight: 600; display: flex; justify-content: space-between; gap: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--muted); font-weight: 400; font-size: 22px; line-height: 1; }
+  details[open] summary::after { content: "−"; }
+  details p { margin: 0 0 18px; color: var(--muted); font-size: 15px; }
+
+  footer { margin-top: 110px; border-top: 1px solid var(--border); padding: 32px 0 48px; color: var(--faint); font-size: 14px; }
+  footer .wrap { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+  footer img { height: 22px; width: auto; opacity: .8; }
+  footer a { color: var(--muted); }
+
+  @media (max-width: 900px) {
+    .grilla, .pasos { grid-template-columns: 1fr 1fr; }
+    .destacado { grid-template-columns: 1fr; padding: 32px; gap: 32px; }
+  }
+  @media (max-width: 640px) {
+    nav .links { display: none; }
+    nav .btn { margin-left: auto; }
+    .grilla, .pasos, .descargas { grid-template-columns: 1fr; }
+    .hero { padding-top: 56px; }
+    section { padding-top: 72px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .escena .persona, .escena .encuadre { animation: none; }
+    .escena .persona { left: 46%; } .escena .encuadre { left: 34.2%; }
+  }
+</style>
+</head>
+<body>
+
+<nav id="nav">
+  <div class="wrap">
+    <a class="logo" href="#"><img src="img/wordmark.png" alt="VideraCatch" width="100" height="30"></a>
+    <div class="links">
+      <a href="#funciones">Funciones</a>
+      <a href="#como">Cómo se usa</a>
+      <a href="#descargar">Descargar</a>
+      <a href="#preguntas">Preguntas</a>
+    </div>
+    <a class="btn secundario chico" href="https://github.com/FrancoPeron/VideraCatch">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.6 18.3 5 18.3 5c.7 1.7.3 2.9.1 3.2.8.8 1.2 1.9 1.2 3.1 0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5Z"/></svg>
+      GitHub
+    </a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <span class="etiqueta"><b>Nuevo en 1.5</b> · seguimiento automático para pasar a vertical</span>
+    <h1>Bajá videos y música.<br><span class="acento">Recortá solo lo que necesitás.</span></h1>
+    <p class="bajada">Un solo buscador para YouTube, YouTube Music y SoundCloud. Mirá la vista previa al instante,
+      marcá el pedazo exacto y descargalo en video o MP3, también en vertical para tus redes.</p>
+    <div class="acciones">
+      <a class="btn primario" href="https://github.com/FrancoPeron/VideraCatch/releases/latest/download/VideraCatch-Setup.exe">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.1 10.4 4v7.2H3V5.1Zm0 13.8 7.4 1.1v-7.1H3v6Zm8.2 1.2L21 21.5v-8.6h-9.8v7.2Zm0-16.2v7.3H21V2.5l-9.8 1.4Z"/></svg>
+        Descargar para Windows
+      </a>
+      <a class="btn secundario" href="#funciones">Ver qué hace</a>
+    </div>
+    <div class="datos"><span>Gratis</span><span>Windows 10 y 11</span><span>Sin publicidad</span><span>Código público en GitHub</span></div>
+
+    <div class="captura">
+      <img src="img/editor.jpg" alt="El editor de VideraCatch: video con un encuadre vertical 9:16, línea de tiempo con la parte elegida y el botón Descargar recorte" width="1366" height="697">
+    </div>
+
+    <div class="servicios" aria-label="Servicios compatibles">
+      <span><i style="background:#ff0033"></i>YouTube</span>
+      <span><i style="background:#ff4e45"></i>YouTube Music</span>
+      <span><i style="background:#ff7700"></i>SoundCloud</span>
+      <span><i style="background:#1da0c3"></i>Bandcamp</span>
+    </div>
+  </div>
+</header>
+
+<section id="funciones">
+  <div class="wrap">
+    <div class="titulo">
+      <small>Funciones</small>
+      <h2>Todo lo que necesitás, nada que te estorbe</h2>
+      <p>Pensado para bajar justo lo que querés, sin pasar por tres programas distintos.</p>
+    </div>
+    <div class="grilla">
+      <div class="tarjeta">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
+        <h3>Un solo buscador</h3>
+        <p>Escribí un video, una canción o un artista, o pegá un link. Busca en todos lados a la vez y te muestra los resultados a medida que llegan.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5Z"/></svg></div>
+        <h3>Vista previa al instante</h3>
+        <p>Reproducí el video o la canción antes de bajarlo, en la calidad que elijas. Sin esperar una descarga.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg></div>
+        <h3>Corte exacto</h3>
+        <p>Marcá inicio y fin en una línea de tiempo con miniaturas, o con la onda de sonido en los audios. El recorte termina justo donde dijiste.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg></div>
+        <h3>Vertical para redes</h3>
+        <p>Pasá un video horizontal a 9:16, 1:1 o 4:5. Marcá a una persona y el encuadre la sigue solo, aunque salte o se dé vuelta.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
+        <h3>Música con portada</h3>
+        <p>MP3, M4A o WAV con título, artista, álbum y portada en alta resolución. Con YouTube Premium, hasta 256 kbps.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></div>
+        <h3>Siempre al día</h3>
+        <p>Te avisa cuando hay una versión nueva y se actualiza con un clic. Si YouTube cambia algo, un botón lo arregla.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="destacado">
+      <div>
+        <div class="titulo" style="text-align:left;margin:0"><small>Seguimiento automático</small></div>
+        <h2>De horizontal a vertical, sin perder a nadie</h2>
+        <p>Elegí el encuadre 9:16, tocá <b>Seguir algo</b> y marcá a la persona. VideraCatch la sigue cuadro por cuadro y mueve el recorte suave, como si hubieras filmado en vertical.</p>
+        <p>Si cambia el plano, se detiene y te lleva a la toma nueva con un clic para seguir desde ahí.</p>
+        <ul>
+          <li>Detector de personas que corrige el recorrido varias veces por segundo</li>
+          <li>Correcciones a mano en cualquier momento</li>
+          <li>Funciona con autos, pelotas, mascotas y más</li>
+        </ul>
+      </div>
+      <div class="escena" role="img" aria-label="Animación: un recorte vertical sigue a una persona que corre de un lado al otro del video">
+        <div class="sol"></div><div class="loma"></div>
+        <div class="persona"></div>
+        <div class="encuadre"></div>
+        <span class="rotulo">9:16 · Celular</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="como">
+  <div class="wrap">
+    <div class="titulo">
+      <small>Cómo se usa</small>
+      <h2>Tres pasos y listo</h2>
+    </div>
+    <div class="pasos">
+      <div class="paso"><h3>Buscalo</h3><p>Escribí lo que querés o pegá el link. Los resultados aparecen agrupados por servicio.</p></div>
+      <div class="paso"><h3>Elegí la parte</h3><p>Miralo en la vista previa y, si querés, tocá <b>Editar</b> para cortar, cambiar el encuadre o seguir a alguien.</p></div>
+      <div class="paso"><h3>Descargalo</h3><p>Elegí calidad y formato (video o solo audio) y tocá <b>Descargar</b>. Queda en tu carpeta de Videos o Música.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="descargar">
+  <div class="wrap">
+    <div class="titulo">
+      <small>Descargar</small>
+      <h2>Gratis, para Windows</h2>
+      <p>No hace falta instalar nada más: yt-dlp, ffmpeg y todo lo necesario ya vienen incluidos.</p>
+    </div>
+    <div class="descargas">
+      <div class="opcion recomendada">
+        <span class="tipo">Recomendado</span>
+        <h3>Instalador</h3>
+        <p>Se instala solo para tu usuario, sin permisos de administrador. Crea el acceso directo y se actualiza solo.</p>
+        <a class="btn primario" href="https://github.com/FrancoPeron/VideraCatch/releases/latest/download/VideraCatch-Setup.exe">Descargar instalador</a>
+      </div>
+      <div class="opcion">
+        <span class="tipo">Sin instalar</span>
+        <h3>Portable</h3>
+        <p>Un .zip para descomprimir donde quieras, por ejemplo en un pendrive, y abrir VideraCatch.exe.</p>
+        <a class="btn secundario" href="https://github.com/FrancoPeron/VideraCatch/releases/latest/download/VideraCatch_portable.zip">Descargar .zip</a>
+      </div>
+    </div>
+    <p class="nota"><b>Windows 10 u 11 de 64 bits.</b> Como el programa no está firmado, la primera vez Windows puede mostrar «Windows protegió su PC»: tocá <b>Más información → Ejecutar de todas formas</b>.</p>
+  </div>
+</section>
+
+<section id="preguntas">
+  <div class="wrap">
+    <div class="titulo">
+      <small>Preguntas</small>
+      <h2>Lo que más se pregunta</h2>
+    </div>
+    <div class="preguntas">
+      <details>
+        <summary>¿Es gratis?</summary>
+        <p>Sí, es gratis y su código está publicado en GitHub. No tiene publicidad ni cuentas ni suscripciones.</p>
+      </details>
+      <details>
+        <summary>¿Necesito una cuenta de YouTube?</summary>
+        <p>No. Si tenés YouTube Premium podés conectar tu cuenta para bajar música en mejor calidad y videos con restricciones de edad. Usa la sesión de tu navegador: la app nunca ve tu contraseña.</p>
+      </details>
+      <details>
+        <summary>¿En qué formatos descarga?</summary>
+        <p>Video en MP4, MKV o WEBM, hasta la calidad máxima del original. Audio en MP3, M4A o WAV, con etiquetas y portada.</p>
+      </details>
+      <details>
+        <summary>¿Funciona en Mac o Linux?</summary>
+        <p>Por ahora solo en Windows 10 y 11 de 64 bits.</p>
+      </details>
+      <details>
+        <summary>¿Es seguro?</summary>
+        <p>El código está publicado en GitHub para que cualquiera lo revise. El aviso de Windows aparece porque el programa no tiene firma digital (cuesta dinero), no porque tenga algo raro.</p>
+      </details>
+      <details>
+        <summary>¿Qué puedo descargar?</summary>
+        <p>Usalo con contenido propio, con licencia libre o que tengas permiso para guardar, y respetá los términos de cada servicio y los derechos de autor.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <img src="img/wordmark.png" alt="VideraCatch" width="73" height="22">
+    <span>Hecho con yt-dlp, ffmpeg y OpenCV · <a href="https://github.com/FrancoPeron/VideraCatch">Código en GitHub</a></span>
+    <span>No está afiliado a YouTube, Google ni SoundCloud. Imagen de ejemplo: <i>Big Buck Bunny</i> © Blender Foundation (CC BY 3.0).</span>
+  </div>
+</footer>
+
+<script>
+  const nav = document.getElementById("nav");
+  addEventListener("scroll", () => nav.classList.toggle("borde", scrollY > 8), { passive: true });
+</script>
+</body>
+</html>
