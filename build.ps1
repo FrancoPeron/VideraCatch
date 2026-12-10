@@ -31,11 +31,13 @@ $raiz = $PSScriptRoot
 Set-Location $raiz
 
 $herramientas = @("yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe", "deno.exe")
+# Python a usar: «py» en la PC; en GitHub Actions se pasa $env:PYTHON = "python"
+$py = if ($env:PYTHON) { $env:PYTHON } else { "py" }
 
 function Paso($texto) { Write-Host "`n==> $texto" -ForegroundColor Cyan }
 
 Paso "Instalando dependencias de Python"
-py -m pip install --quiet --disable-pip-version-check -r requirements.txt
+& $py -m pip install --quiet --disable-pip-version-check -r requirements.txt
 if ($LASTEXITCODE -ne 0) { throw "No se pudieron instalar las dependencias." }
 
 if ($DescargarHerramientas) {
@@ -63,7 +65,7 @@ if ($DescargarHerramientas) {
 }
 
 Paso "Compilando VideraCatch.exe"
-py -m PyInstaller VideraCatch.spec --noconfirm --log-level WARN
+& $py -m PyInstaller VideraCatch.spec --noconfirm --log-level WARN
 if ($LASTEXITCODE -ne 0) { throw "Falló PyInstaller." }
 
 Paso "Armando VideraCatch_portable"
@@ -92,14 +94,14 @@ if ($Zip) {
 
 if ($Instalador) {
     Paso "Compilando el instalador"
-    py -m PyInstaller installer\Instalador.spec --noconfirm --log-level WARN `
+    & $py -m PyInstaller installer\Instalador.spec --noconfirm --log-level WARN `
         --distpath build\instalador_dist --workpath build\instalador_work
     if ($LASTEXITCODE -ne 0) { throw "Falló la compilación del instalador." }
     # El programa va pegado al final del instalador, comprimido «sólido» (.tar.xz): pesa unos
     # 100 MB menos que el zip común. El zip portable queda normal, para abrirlo con Windows.
     Paso "Comprimiendo el paquete del instalador (tarda unos minutos)"
     $setup = Join-Path $raiz "VideraCatch-Setup.exe"
-    py "$raiz\installer\empaquetar.py" "$raiz\build\instalador_dist\instalador_base.exe" $destino $setup
+    & $py "$raiz\installer\empaquetar.py" "$raiz\build\instalador_dist\instalador_base.exe" $destino $setup
     if ($LASTEXITCODE -ne 0) { throw "Falló la compresión del paquete." }
     Write-Host "Instalador: $setup ($([math]::Round((Get-Item $setup).Length / 1MB)) MB)"
 }

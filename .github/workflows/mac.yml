@@ -1,10 +1,12 @@
 # Compila la versión para Mac (Apple Silicon e Intel) en los Mac de GitHub.
 # - A mano: pestaña Actions → «Versión para Mac» → Run workflow. Los .dmg quedan en «Artifacts».
-# - Al publicar un Release: los .dmg se suben solos a ese Release.
+# - Al publicar un Release a mano: los .dmg se suben solos a ese Release.
+# - Desde «Publicar versión» (release.yml), que lo llama y sube los .dmg junto con lo de Windows.
 name: Versión para Mac
 
 on:
   workflow_dispatch:
+  workflow_call:
   release:
     types: [published]
 

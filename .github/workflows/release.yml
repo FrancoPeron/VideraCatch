@@ -1,0 +1,91 @@
+# Publica una versión nueva: compila Windows y Mac en GitHub y arma el Release con todo junto.
+#
+#   1. Subir el número en videracatch/__init__.py y escribir las notas en .github/notas/vX.Y.Z.md
+#   2. git tag vX.Y.Z && git push origin vX.Y.Z
+#
+# Al terminar, el Release queda publicado como «latest» y las apps instaladas ofrecen actualizarse.
+name: Publicar versión
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: El número de versión coincide con el tag
+        shell: pwsh
+        run: |
+          $version = python -c "import videracatch; print(videracatch.__version__)"
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "El tag es ${{ github.ref_name }} pero videracatch/__init__.py dice $version"
+          }
+          if (-not (Test-Path ".github/notas/${{ github.ref_name }}.md")) {
+            throw "Faltan las notas: .github/notas/${{ github.ref_name }}.md"
+          }
+
+      - name: Dependencias
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyflakes
+
+      - name: Revisión y pruebas
+        run: |
+          python -m pyflakes videracatch main.py
+          python -m unittest discover -s tests -v
+
+      - name: Compilar, armar el portable y el instalador
+        shell: pwsh
+        env:
+          PYTHON: python
+        run: ./build.ps1 -DescargarHerramientas -Instalador
+
+      - name: Prueba de arranque
+        shell: pwsh
+        run: |
+          $p = Start-Process "VideraCatch_portable/VideraCatch.exe" -PassThru
+          Start-Sleep 25
+          if ($p.HasExited) { throw "La app se cerró sola (código $($p.ExitCode))." }
+          Write-Host "La app sigue abierta a los 25 s: arranca bien."
+          Stop-Process -Id $p.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideraCatch-windows
+          path: |
+            VideraCatch-Setup.exe
+            VideraCatch_portable.zip
+
+  mac:
+    uses: ./.github/workflows/mac.yml
+
+  publicar:
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: archivos
+          merge-multiple: true
+
+      - name: Crear el Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la archivos
+          gh release create "${{ github.ref_name }}" archivos/* \
+            --title "VideraCatch ${GITHUB_REF_NAME#v}" \
+            --notes-file ".github/notas/${{ github.ref_name }}.md" \
+            --latest
