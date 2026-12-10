@@ -70,6 +70,15 @@ def icono(nombre, tam, color="#ffffff"):
         d.line((x + t * 0.12, y, x + t * 0.12, y - t * 0.72), fill=color, width=g)
         d.polygon([(x + t * 0.08, y - t * 0.74), (x + t * 0.5, y - t * 0.56), (x + t * 0.5, y - t * 0.4),
                    (x + t * 0.08, y - t * 0.56)], fill=color)
+    elif nombre == "teclado":
+        # Teclado: marco redondeado con dos filas de teclas y la barra espaciadora
+        d.rounded_rectangle((T * 0.04, T * 0.2, T * 0.96, T * 0.8), radius=T * 0.12, outline=color, width=g)
+        lado = T * 0.1
+        for fila, y in enumerate((0.36, 0.5)):
+            for i in range(5 - fila):
+                x = T * (0.2 + i * 0.15 + fila * 0.075)
+                d.rectangle((x - lado / 2, T * y - lado / 2, x + lado / 2, T * y + lado / 2), fill=color)
+        d.rounded_rectangle((T * 0.3, T * 0.6, T * 0.7, T * 0.68), radius=T * 0.03, fill=color)
     return img.resize((tam, tam), Image.LANCZOS)
 
 

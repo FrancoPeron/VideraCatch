@@ -191,9 +191,25 @@ class VideraCatch(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
         self.bind_all("<KeyPress-space>", self._tecla_play)
         self.bind("<Escape>", lambda _e: self._cancelar_eleccion(), add="+")
-        for tecla, accion in (("i", self._marcar_inicio), ("o", self._marcar_fin)):
+        # Atajos del editor (la lista que se muestra está en ATAJOS: si se agrega uno, va en los dos)
+        letras = (("i", self._marcar_inicio), ("o", self._marcar_fin), ("s", self._tecla_seguir),
+                  ("p", self._tecla_punto), ("h", lambda: self._tecla_anclar("h")),
+                  ("v", lambda: self._tecla_anclar("v")))
+        for tecla, accion in letras:
             for k in (tecla, tecla.upper()):
                 self.bind_all(f"<KeyPress-{k}>", lambda e, a=accion: self._tecla(e, a))
+        teclas = (("<Left>", lambda: self._mover_cabezal(-1, "cuadro")),
+                  ("<Right>", lambda: self._mover_cabezal(1, "cuadro")),
+                  ("<Shift-Left>", lambda: self._mover_cabezal(-1, 1.0)),
+                  ("<Shift-Right>", lambda: self._mover_cabezal(1, 1.0)),
+                  ("<Control-Left>", lambda: self._mover_cabezal(-1, 5.0)),
+                  ("<Control-Right>", lambda: self._mover_cabezal(1, 5.0)),
+                  ("<Home>", lambda: self._ir_al_borde("ini")),
+                  ("<End>", lambda: self._ir_al_borde("fin")))
+        for secuencia, accion in teclas:
+            self.bind_all(secuencia, lambda e, a=accion: self._tecla(e, a))
+        # + − 0 ? por el carácter escrito: su tecla cambia según el idioma del teclado
+        self.bind_all("<KeyPress>", self._tecla_signo)
 
     # ── Piezas reutilizables ──────────────────────────────────────────────
 
@@ -822,7 +838,7 @@ class VideraCatch(ctk.CTk):
         ctrl.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 0))
         ctrl.grid_columnconfigure(2, weight=1)
         tk.Frame(ctrl, height=1, bg=BORDER, bd=0, highlightthickness=0).grid(
-            row=0, column=0, columnspan=4, sticky="ew", pady=(10, 8))
+            row=0, column=0, columnspan=5, sticky="ew", pady=(10, 8))
         self.l_tiempo = ctk.CTkLabel(ctrl, text="0:00.0", font=self.f_time, text_color=TEXT,
                                      width=62, anchor="w")
         self.l_tiempo.grid(row=1, column=1, padx=(2, 8))
@@ -847,6 +863,16 @@ class VideraCatch(ctk.CTk):
         self.b_zoom.grid(row=0, column=1, padx=2, pady=3)
         ctk.CTkButton(zoom, text="+", command=lambda: self.linea.acercar(1.6), **kw).grid(
             row=0, column=2, padx=(0, 3), pady=3)
+        # Atajos de teclado: el ícono abre la lista
+        ico = icono("teclado", 40, MUTED)
+        self._ico_teclado = ctk.CTkImage(ico, ico, size=(18, 18))
+        self.b_atajos = ctk.CTkButton(ctrl, text="", image=self._ico_teclado, width=32, height=30,
+                                      corner_radius=8, fg_color=SURFACE, hover_color=CONTROL_HOVER,
+                                      border_width=1, border_color=CONTROL_BORDER,
+                                      command=self._alternar_atajos)
+        self.b_atajos.grid(row=1, column=4, sticky="e", padx=(6, 0))
+        Tooltip(self.b_atajos, "Atajos de teclado (?)")
+        self._panel_atajos = None
 
         # Inicio y fin: cada uno es un solo bloque con el botón de marcar y el tiempo editable
         self.e_inicio = self._marca(recorte, "[  Inicio", self._marcar_inicio, "0:00", boton_primero=True)
@@ -885,8 +911,18 @@ class VideraCatch(ctk.CTk):
         self.b_quitar.grid(row=0, column=2, padx=(0, 6))
         self.b_borrar = self._ghost(self.fila_seg, "Borrar", self._borrar_seguimiento, **kw)
         self.b_borrar.grid(row=0, column=3)
+        # Anclar el seguimiento a un eje: ↔ sigue solo de lado a lado, ↕ solo de arriba a abajo
+        kw_eje = dict(kw, width=34, font=ctk.CTkFont(FUENTE, 15))
+        self.b_eje_h = self._ghost(self.fila_seg, "↔", lambda: self._anclar("h"), **kw_eje)
+        self.b_eje_h.grid(row=0, column=4, padx=(14, 4))
+        self.b_eje_v = self._ghost(self.fila_seg, "↕", lambda: self._anclar("v"), **kw_eje)
+        self.b_eje_v.grid(row=0, column=5)
+        Tooltip(self.b_eje_h, "Anclar: el encuadre sigue solo de lado a lado. La altura queda donde "
+                              "la dejes (podés acomodarla arrastrando el encuadre).")
+        Tooltip(self.b_eje_v, "Anclar: el encuadre sigue solo de arriba a abajo. La posición de "
+                              "lado a lado queda donde la dejes.")
         self.l_seg = ctk.CTkLabel(self.fila_seg, text="", font=self.f_small, text_color=MUTED, anchor="e")
-        self.l_seg.grid(row=0, column=4, sticky="w", padx=(10, 2))
+        self.l_seg.grid(row=0, column=6, sticky="w", padx=(10, 2))
         self.b_parada = self._ghost(self.fila_seg, "", self._marcar_en_parada, **kw)
         Tooltip(self.b_parada, "Lleva el cabezal a donde se detuvo el seguimiento para que marques "
                                "de nuevo ahí (por ejemplo, a la persona en la toma nueva). Lo que ya "
@@ -1659,11 +1695,18 @@ class VideraCatch(ctk.CTk):
         self._config(self.b_punto, state=libre)
         self._config(self.b_quitar, state=libre if self.recorrido.manuales() else "disabled")
         self._config(self.b_borrar, state=libre if self.recorrido else "disabled")
+        ancla = self.recorrido.ancla
+        for b, eje in ((self.b_eje_h, "h"), (self.b_eje_v, "v")):
+            activo = ancla == eje
+            self._config(b, state="normal" if listo and not eligiendo else "disabled",
+                         fg_color=tema.SEL_SUAVE if activo else CONTROL,
+                         border_color=tema.SEL if activo else CONTROL_BORDER,
+                         text_color=tema.SEL if activo else TEXT)
         if self._seg_paradas and not siguiendo and not eligiendo:
             self._config(self.b_parada, text=f"Marcar en {fmt_preciso(self._seg_paradas[0][1])}  →",
                          state=libre)
             if not self.b_parada.winfo_manager():
-                self.b_parada.grid(row=0, column=5, padx=(8, 0))
+                self.b_parada.grid(row=0, column=7, padx=(8, 0))
         elif self.b_parada.winfo_manager():
             self.b_parada.grid_remove()
         if eligiendo:
@@ -1717,6 +1760,13 @@ class VideraCatch(ctk.CTk):
     def _al_soltar_encuadre(self, rect):
         """Con un recorrido hecho, acomodar el encuadre a mano lo corrige en ese momento."""
         if self.recorrido and rect and self.modo == "video":
+            # Con el ancla puesta, mover el encuadre solo en el eje fijo (p. ej. subirlo cuando
+            # sigue de lado a lado) solo lo reacomoda: no es una corrección del seguimiento
+            previo = self.recorrido.centro(self.linea.cabezal)
+            eje = {"h": 0, "v": 1}.get(self.recorrido.ancla)
+            if previo and eje is not None and abs(rect[eje] + rect[eje + 2] / 2 - previo[eje]) < 0.004:
+                self._actualizar_resultado()
+                return
             self._corregir_en(self.linea.cabezal, rect)
 
     def _corregir_en(self, t, rect):
@@ -1937,6 +1987,16 @@ class VideraCatch(ctk.CTk):
         self._pintar_seg_linea()
         self._actualizar_resultado()
 
+    def _anclar(self, eje):
+        """Prende el ancla de ese eje (o la apaga si ya estaba): el encuadre se acomoda al instante,
+        sin volver a seguir nada."""
+        self.recorrido.ancla = None if self.recorrido.ancla == eje else eje
+        self._seg_info = {"h": "Sigue solo de lado a lado", "v": "Sigue solo de arriba a abajo"}.get(
+            self.recorrido.ancla, "Sigue en los dos ejes")
+        self._aplicar_recorrido(self.linea.cabezal)
+        self._pintar_fila_seg()
+        self._actualizar_resultado()
+
     def _borrar_seguimiento(self):
         if self._siguiendo is not None:
             self._siguiendo.set()
@@ -1967,6 +2027,7 @@ class VideraCatch(ctk.CTk):
             return None
         copia = seguimiento.Recorrido()
         copia.puntos = list(self.recorrido.puntos)
+        copia.ancla = self.recorrido.ancla
         return copia
 
     def _elegir_calidad(self, calidad):
@@ -2412,6 +2473,98 @@ class VideraCatch(ctk.CTk):
         img.putalpha(mascara)
         return ctk.CTkImage(img, img, size=(ancho, alto))
 
+    def _alternar_atajos(self):
+        """Panel flotante con la lista de atajos, sobre el botón del teclado."""
+        if self._panel_atajos is not None:
+            self._cerrar_atajos()
+            return
+        # Un clic en el ícono con el panel abierto lo cierra antes de llegar al botón: no reabrir
+        if time.perf_counter() - getattr(self, "_atajos_cerrado", 0.0) < 0.3:
+            return
+        s = _escala_ui(self)
+        v = tk.Toplevel(self)
+        v.withdraw()
+        v.overrideredirect(True)
+        v.attributes("-topmost", True)
+        v.configure(bg=BORDER)
+        self._panel_atajos = v
+        cont = ctk.CTkFrame(v, fg_color=SURFACE, corner_radius=0)
+        cont.pack(padx=1, pady=1, fill="both", expand=True)
+        ctk.CTkLabel(cont, text="Atajos de teclado", font=self.f_btn_tab, text_color=TEXT,
+                     anchor="w").grid(row=0, column=0, columnspan=2, sticky="w", padx=16, pady=(12, 0))
+        f_tecla = ctk.CTkFont(FUENTE, 11, "bold")
+        # Dos columnas para que el panel sea bajo y entre sobre el editor
+        columnas = [ctk.CTkFrame(cont, fg_color="transparent") for _ in range(2)]
+        for c, col in enumerate(columnas):
+            col.grid(row=1, column=c, sticky="nw", padx=(16, 8) if c == 0 else (14, 16), pady=(0, 12))
+        reparto = (0, 0, 1, 1, 1)                 # en qué columna va cada sección de ATAJOS
+        filas = [0, 0]
+        for (seccion, atajos), c in zip(self.ATAJOS, reparto):
+            col, fila = columnas[c], filas[c]
+            ctk.CTkLabel(col, text=seccion.upper(), font=self.f_small, text_color=FAINT, anchor="w").grid(
+                row=fila, column=0, columnspan=2, sticky="w", pady=(10, 2))
+            fila += 1
+            for teclas, que in atajos:
+                # «Shift+← →» → [Shift] + [←] [→]: cada tecla en su cajita
+                caja = ctk.CTkFrame(col, fg_color="transparent")
+                caja.grid(row=fila, column=0, sticky="w", padx=(0, 12), pady=2)
+                primera = True
+                for grupo in teclas.split():
+                    for k, parte in enumerate([grupo] if grupo == "+" else grupo.split("+")):
+                        if k:
+                            ctk.CTkLabel(caja, text="+", font=self.f_small, text_color=FAINT,
+                                         width=12).pack(side="left")
+                        ctk.CTkLabel(caja, text=parte, font=f_tecla, text_color=TEXT, fg_color=CONTROL,
+                                     corner_radius=5, height=22, width=24).pack(
+                            side="left", padx=(0 if primera or k else 4, 0))
+                        primera = False
+                ctk.CTkLabel(col, text=que, font=self.f_label, text_color=MUTED, anchor="w").grid(
+                    row=fila, column=1, sticky="w", pady=2)
+                fila += 1
+            filas[c] = fila
+        v.update_idletasks()
+        # Arriba del botón y siempre dentro de la ventana
+        b = self.b_atajos
+        x = b.winfo_rootx() + b.winfo_width() - v.winfo_reqwidth()
+        x = max(self.winfo_rootx() + 8, x)
+        y = b.winfo_rooty() - v.winfo_reqheight() - round(6 * s)
+        y = max(self.winfo_rooty() + 8, y)
+        v.geometry(f"+{x}+{y}")
+        v.deiconify()
+        v.bind("<Escape>", lambda _e: self._cerrar_atajos())
+        v.bind("<FocusOut>", lambda _e: self.after(80, self._quizas_cerrar_atajos))
+        self._atajos_mover = self.bind("<Configure>", lambda e: self._cerrar_atajos()
+                                       if e.widget is self else None, add="+")
+        self._atajos_clic = None
+        self.after(150, self._vigilar_clics_atajos)
+        v.focus_force()
+
+    def _vigilar_clics_atajos(self):
+        if self._panel_atajos is not None and self._atajos_clic is None:
+            self._atajos_clic = self.bind("<Button-1>", lambda _e: self._cerrar_atajos(), add="+")
+
+    def _quizas_cerrar_atajos(self):
+        v = self._panel_atajos
+        if v is None:
+            return
+        foco = self.focus_get()
+        if foco is not None and str(foco).startswith(str(v)):
+            return
+        self._cerrar_atajos()
+
+    def _cerrar_atajos(self):
+        v, self._panel_atajos = self._panel_atajos, None
+        if v is None:
+            return
+        self._atajos_cerrado = time.perf_counter()
+        for sec, fid in (("<Configure>", self._atajos_mover), ("<Button-1>", self._atajos_clic)):
+            if fid:
+                try:
+                    self.unbind(sec, fid)
+                except tk.TclError:
+                    pass
+        v.destroy()
+
     def _alternar_historial(self):
         if self._panel_hist is not None:
             self._cerrar_historial()
@@ -2577,10 +2730,80 @@ class VideraCatch(ctk.CTk):
             "busquedas": self._busquedas,
         })
 
+    # Lo que muestra el panel de atajos: (sección, [(teclas, qué hace)])
+    ATAJOS = [
+        ("Reproducción", [("Espacio", "Reproducir / pausar"),
+                          ("← →", "Un cuadro atrás / adelante"),
+                          ("Shift+← →", "1 segundo atrás / adelante"),
+                          ("Ctrl+← →", "5 segundos atrás / adelante"),
+                          ("Inicio Fin", "Ir al comienzo / al final del recorte")]),
+        ("Recorte", [("I", "Marcar el inicio en el cabezal"),
+                     ("O", "Marcar el final en el cabezal")]),
+        ("Línea de tiempo", [("+ −", "Acercar / alejar"),
+                             ("0", "Ver todo el video")]),
+        ("Encuadre y seguimiento", [("S", "Seguir algo (o cancelar)"),
+                                    ("P", "Poner un punto"),
+                                    ("H", "Anclar: seguir solo de lado a lado"),
+                                    ("V", "Anclar: seguir solo de arriba a abajo"),
+                                    ("Esc", "Cancelar la marca")]),
+        ("Ayuda", [("?", "Mostrar u ocultar esta lista")]),
+    ]
+
     def _tecla(self, e, accion):
         if self.vista != "descarga" or not self.editando or isinstance(e.widget, (tk.Entry, tk.Text)):
             return
         accion()
+        return "break"
+
+    def _boton_activo(self, b):
+        return b.winfo_ismapped() and b.cget("state") == "normal"
+
+    def _tecla_seguir(self):
+        if self._boton_activo(self.b_seguir):
+            self._seguir_algo()
+
+    def _tecla_punto(self):
+        if self._boton_activo(self.b_punto):
+            self._poner_punto()
+
+    def _tecla_anclar(self, eje):
+        if self._boton_activo(self.b_eje_h if eje == "h" else self.b_eje_v):
+            self._anclar(eje)
+
+    def _fps_vista(self):
+        """Cuadros por segundo de la copia del editor (para avanzar de a un cuadro)."""
+        ruta = self.preview_path
+        if getattr(self, "_fps_cache", (None,))[0] != ruta:
+            self._fps_cache = (ruta, seguimiento.fps_de(FFMPEG, ruta) if ruta else 30.0)
+        return self._fps_cache[1]
+
+    def _mover_cabezal(self, sentido, paso):
+        """Flechas: corre el cabezal un cuadro o `paso` segundos (sigue reproduciendo si estaba)."""
+        if not self.duracion or self.pantalla.eligiendo:
+            return
+        if paso == "cuadro":
+            paso = 1.0 / self._fps_vista()
+        self._ubicar_cabezal(self.linea.cabezal + sentido * paso)
+
+    def _ir_al_borde(self, cual):
+        if self.duracion:
+            self._ubicar_cabezal(self.linea.ini if cual == "ini" else self.linea.fin)
+
+    def _ubicar_cabezal(self, t):
+        t = max(0.0, min(t, self.duracion))
+        self.linea.set_cabezal(t)
+        self._al_mover_cabezal(t, True)
+
+    def _tecla_signo(self, e):
+        if e.char == "?":
+            if self.vista != "descarga" or isinstance(e.widget, (tk.Entry, tk.Text)):
+                return None
+            self._alternar_atajos()
+            return "break"
+        zoom = {"+": 1.6, "-": 1 / 1.6, "−": 1 / 1.6, "0": None}
+        if e.char in zoom:
+            return self._tecla(e, lambda: self.linea.acercar(zoom[e.char]))
+        return None
 
     def _tecla_play(self, e):
         if self.vista != "descarga" or isinstance(e.widget, (tk.Entry, tk.Text)):

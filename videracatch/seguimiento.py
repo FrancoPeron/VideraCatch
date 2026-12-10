@@ -654,6 +654,9 @@ class Recorrido:
 
     def __init__(self):
         self.puntos = []                          # [(t, cx, cy, manual)] ordenados por t
+        # Ancla: None sigue en los dos ejes; "h" solo de lado a lado (la altura queda donde la
+        # dejó el usuario); "v" solo de arriba a abajo. Es una preferencia: no se borra al limpiar.
+        self.ancla = None
 
     def __bool__(self):
         return bool(self.puntos)
@@ -720,15 +723,19 @@ class Recorrido:
 
 def rect_en(recorrido, t, rect):
     """El encuadre `rect` (x, y, ancho, alto en 0..1) movido al centro del recorrido en t,
-    sin salirse de la imagen."""
+    sin salirse de la imagen. Con el recorrido anclado se mueve en un solo eje: en el otro
+    queda donde está `rect`."""
     if not recorrido or not rect:
         return rect
     c = recorrido.centro(t)
     if c is None:
         return rect
-    _x, _y, w, h = rect
-    x = min(max(c[0] - w / 2, 0.0), 1.0 - w)
-    y = min(max(c[1] - h / 2, 0.0), 1.0 - h)
+    x, y, w, h = rect
+    ancla = getattr(recorrido, "ancla", None)
+    if ancla != "v":
+        x = min(max(c[0] - w / 2, 0.0), 1.0 - w)
+    if ancla != "h":
+        y = min(max(c[1] - h / 2, 0.0), 1.0 - h)
     return (x, y, w, h)
 
 

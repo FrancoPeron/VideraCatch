@@ -224,5 +224,27 @@ class AudioCortado(unittest.TestCase):
         self.assertNotIn("--downloader-args", ytdlp.cmd_descarga(["URL"], "x.%(ext)s", "720", "mp4"))
 
 
+
+class AnclaSeguimiento(unittest.TestCase):
+    def test_ejes(self):
+        from videracatch import seguimiento
+        r = seguimiento.Recorrido()
+        r.poner_automatico([(0.0, 0.7, 0.3), (1.0, 0.7, 0.3)], 0.0, 1.0)
+        rect = (0.1, 0.5, 0.2, 0.4)                       # encuadre más chico que el video
+        libre = seguimiento.rect_en(r, 0.5, rect)
+        self.assertAlmostEqual(libre[0], 0.6)
+        self.assertAlmostEqual(libre[1], 0.1)
+        r.ancla = "h"                                     # solo de lado a lado: la altura no cambia
+        x, y, _w, _h = seguimiento.rect_en(r, 0.5, rect)
+        self.assertAlmostEqual(x, 0.6)
+        self.assertAlmostEqual(y, 0.5)
+        r.ancla = "v"                                     # solo de arriba a abajo
+        x, y, _w, _h = seguimiento.rect_en(r, 0.5, rect)
+        self.assertAlmostEqual(x, 0.1)
+        self.assertAlmostEqual(y, 0.1)
+        r.limpiar()
+        self.assertEqual(r.ancla, "v")                    # el ancla es una preferencia
+
+
 if __name__ == "__main__":
     unittest.main()
