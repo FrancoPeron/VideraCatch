@@ -1,12 +1,14 @@
 """Funciones puras y ayudas para procesos."""
 
 import io
+import json
 import os
 import re
 import subprocess
 import urllib.request
 
 from .config import FFMPEG, NO_WINDOW
+from .plataforma import EXE
 
 RESERVADOS = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
               *(f"LPT{i}" for i in range(1, 10))}
@@ -142,3 +144,48 @@ def onda(ruta, ancho=None, alto=90, fondo="#111114", color="#c9c9d3"):
         h = max(0.6, (pico / tope) ** 0.85 * (mitad - 4))   # un poco de realce en lo suave
         d.line([(x, mitad - h), (x, mitad + h)], fill=color)
     return img
+
+
+def _segundos(valor):
+    """'87.4' o '00:01:27.400000000' (la etiqueta DURATION de mkv/webm) -> 87.4; None si no se sabe."""
+    try:
+        if valor is None:
+            return None
+        if ":" in str(valor):
+            h, m, seg = str(valor).split(":")
+            return int(h) * 3600 + int(m) * 60 + float(seg)
+        return float(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def duraciones_pistas(ruta, ffmpeg=FFMPEG):
+    """{'video': s, 'audio': s} con lo que dura cada pista del archivo (falta la que no hay o no
+    se pudo medir). Las portadas incrustadas no cuentan como video."""
+    ffprobe = os.path.join(os.path.dirname(ffmpeg), "ffprobe" + EXE)
+    if not os.path.isfile(ffprobe):
+        ffprobe = "ffprobe"
+    try:
+        r = subprocess.run([ffprobe, "-v", "error", "-show_entries",
+                            "stream=codec_type,duration:stream_tags=DURATION:stream_disposition=attached_pic",
+                            "-of", "json", ruta], capture_output=True, text=True, timeout=30,
+                           creationflags=NO_WINDOW)
+        pistas = json.loads(r.stdout or "{}").get("streams") or []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+    durs = {}
+    for p in pistas:
+        tipo = p.get("codec_type")
+        if tipo not in ("video", "audio") or (p.get("disposition") or {}).get("attached_pic"):
+            continue
+        d = _segundos(p.get("duration")) or _segundos((p.get("tags") or {}).get("DURATION"))
+        if d and tipo not in durs:
+            durs[tipo] = d
+    return durs
+
+
+def audio_cortado(durs):
+    """True si el archivo tiene audio pero termina bastante antes que el video: pasa cuando se corta
+    la conexión del audio mientras se baja un recorte (ffmpeg lo toma como el final y no da error)."""
+    v, a = durs.get("video"), durs.get("audio")
+    return bool(v and a) and a < v - max(1.0, 0.02 * v)

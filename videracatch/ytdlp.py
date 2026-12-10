@@ -83,6 +83,7 @@ FORMATOS_AUDIO = ["mp3", "m4a", "wav"]
 
 PISTAS_DESACTUALIZADO = ("needs to be reloaded", "Requested format is not available",
                          "Signature extraction failed", "nsig extraction failed", "Unable to extract")
+RECONECTAR = "-reconnect 1 -reconnect_streamed 1 -reconnect_on_network_error 1 -reconnect_delay_max 10"
 MAX_INTENTOS = 3          # 1 intento normal + 2 reintentos por IPv4
 INFO_TTL = 4 * 3600       # los links de YouTube dentro del JSON vencen a las ~6 h
 
@@ -280,16 +281,25 @@ def cmd_descarga(origen, plantilla, calidad, formato, ipv4=False, seccion=None, 
         if formato not in _SIN_PORTADA:
             cmd += ["--embed-thumbnail", "--convert-thumbnails", "jpg", "--ppa", _PORTADA_CUADRADA]
     else:
+        # Un tramo se guarda siempre en mp4 (es un archivo intermedio, ver abajo). Si no,
         # --remux-video garantiza la extensión elegida aunque el formato venga en un solo archivo
-        cmd += ["--merge-output-format", formato, "--remux-video", formato]
+        contenedor = "mp4" if seccion else formato
+        cmd += ["--merge-output-format", contenedor, "--remux-video", contenedor]
         if formato == "mp4":
             cmd += ["-S", "res,ext:mp4:m4a"]
         elif formato == "webm":
             cmd += ["-S", "res,ext:webm:webm"]
     if seccion:
         ini, fin = seccion
-        # Corte siempre exacto: re-codifica en los bordes para empezar y terminar justo ahí
-        cmd += ["--download-sections", f"*{ini:.2f}-{fin:.2f}", "--force-keyframes-at-cuts"]
+        # Se baja el tramo tal cual, sin comprimir de nuevo (rápido y sin perder calidad). El video
+        # no se puede cortar en cualquier cuadro sin re-comprimir: el archivo arranca en el cuadro
+        # completo anterior y el mp4 marca `ini` como su segundo 0 (lo anterior queda oculto).
+        # El corte exacto lo hace después cmd_corte, sobre el archivo ya bajado.
+        # (El audio no necesita nada de eso: cada pedacito se puede cortar donde sea.)
+        cmd += ["--download-sections", f"*{ini:.2f}-{fin:.2f}"]
+        # El tramo lo baja ffmpeg leyendo imagen y audio por conexiones aparte: si una se corta,
+        # lo toma como el final y el archivo queda mudo desde ahí. Que se reconecte en vez de cortar.
+        cmd += ["--downloader-args", "ffmpeg_i:" + RECONECTAR]
     return cmd + origen
 
 
@@ -401,18 +411,34 @@ def filtro_encuadre(rect):
             f":x=trunc(iw*{x:.6f}):y=trunc(ih*{y:.6f})")
 
 
-def cmd_encuadre(ffmpeg, entrada, salida, rect, formato, filtro=None):
-    """Recorta la imagen del video ya descargado (re-codifica el video, copia el audio).
-    `filtro`: otro filtro de recorte (p. ej. el que se mueve siguiendo algo)."""
+def cmd_corte(ffmpeg, entrada, salida, formato, desde=0.0, dur=None, rect=None, filtro=None):
+    """Una sola pasada de ffmpeg sobre el archivo ya bajado: corta el tramo exacto (`desde`,
+    `dur` segundos) y, si hay encuadre (`rect`, o `filtro` para el que se mueve siguiendo algo),
+    recorta la imagen. Re-codifica el video una sola vez y con buena calidad; el audio se copia
+    (salvo al cortar en mkv o webm, ver abajo)."""
     if formato == "webm":
         video = ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1",
                  "-deadline", "good", "-cpu-used", "4"]
     else:
         video = ["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p"]
     extra = ["-movflags", "+faststart"] if formato == "mp4" else []
-    return ([ffmpeg, "-v", "error", "-y", "-nostats", "-progress", "pipe:1", "-i", entrada,
-             "-map", "0:v:0", "-map", "0:a?", "-vf", filtro or filtro_encuadre(rect)]
-            + video + ["-c:a", "copy"] + extra + [salida])
+    vf = filtro or (filtro_encuadre(rect) if rect else None)
+    cmd = [ffmpeg, "-v", "error", "-y", "-nostats", "-progress", "pipe:1"]
+    if desde > 0:
+        cmd += ["-ss", f"{desde:.3f}"]          # antes de -i: salta rápido y corta en el cuadro justo
+    cmd += ["-i", entrada]
+    if dur:
+        cmd += ["-t", f"{dur:.3f}"]
+    cmd += ["-map", "0:v:0", "-map", "0:a?"]
+    if vf:
+        cmd += ["-vf", vf]
+    if dur and formato != "mp4":
+        # El tramo bajado trae ~1 s de audio previo marcado como oculto: el mp4 lo respeta al
+        # copiar, mkv y webm no (quedaría ese segundo de más al principio). Ahí se re-comprime.
+        audio = ["-c:a", "libopus", "-b:a", "160k"] if formato == "webm" else ["-c:a", "aac", "-b:a", "192k"]
+    else:
+        audio = ["-c:a", "copy"]
+    return cmd + video + audio + extra + [salida]
 
 
 # ── Búsqueda de audio ─────────────────────────────────────────────────────

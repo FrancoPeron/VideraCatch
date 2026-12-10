@@ -31,10 +31,10 @@ from .plataforma import ES_WIN, FUENTE, FUENTE_MONO, abrir, mostrar_en_carpeta
 from .player import PreEscucha, Reproduccion, ReproduccionAudio, ReproduccionStream, StreamAudio
 from .theme import (BG, BORDER, CONTROL, CONTROL_BORDER, CONTROL_HOVER, ERR, FAINT, MUTED, OK, SURFACE,
                     SURFACE_2, TEXT)
-from .utils import (onda, bajar_imagen, env_utf8, escapar_plantilla, fmt_preciso, fmt_tiempo, frame_en,
+from .utils import (audio_cortado, duraciones_pistas, onda, bajar_imagen, env_utf8, escapar_plantilla, fmt_preciso, fmt_tiempo, frame_en,
                     matar_arbol, nombre_seguro, parse_tiempo, ruta_libre)
 from .widgets import _escala as _escala_ui
-from .widgets import MIN_SELECCION, Esqueleto, LineaDeTiempo, Pantalla, Select, Tooltip
+from .widgets import MIN_SELECCION, Esqueleto, LineaDeTiempo, Pantalla, ScrollSuave, Select, Tooltip
 
 MAX_LOG = 3000            # líneas que se conservan en «Detalles»
 N_TIRA = 18               # fotogramas de la línea de tiempo
@@ -132,7 +132,8 @@ class VideraCatch(ctk.CTk):
         self.reintentando = False
         self.intentos = 0
         self._trabajo = None          # parámetros de la descarga en curso
-        self._fase_encuadre = False   # True mientras ffmpeg recorta la imagen
+        self._fase_encuadre = False   # True durante la segunda pasada de ffmpeg (corte y/o encuadre)
+        self._texto_corte = "Cortando el tramo"
         self.enc_rect = None          # recorte elegido (x, y, ancho, alto) en 0..1, o None
         self.recorrido = seguimiento.Recorrido()   # el encuadre siguiendo algo (vacío = fijo)
         self._siguiendo = None        # Event de cancelación mientras se sigue algo
@@ -621,6 +622,7 @@ class VideraCatch(ctk.CTk):
     # ── Búsquedas recientes ──
 
     MAX_BUSQUEDAS = 30
+    TRAMO_COMPLETO = 0.6          # si el recorte es al menos esta parte del video, se baja entero
 
     def _recordar_busqueda(self, texto):
         texto = " ".join((texto or "").split())
@@ -1033,7 +1035,7 @@ class VideraCatch(ctk.CTk):
         pad = dict(padx=X)
 
         # Arriba: contenido con scroll que solo aparece si no entra
-        c = ctk.CTkScrollableFrame(p, fg_color="transparent", corner_radius=0,
+        c = ScrollSuave(p, fg_color="transparent", corner_radius=0,
                                    scrollbar_button_color=BORDER, scrollbar_button_hover_color=FAINT)
         c.grid(row=1, column=0, sticky="nsew", padx=(1, 4), pady=(8, 2))
         c.grid_columnconfigure(0, weight=1)
@@ -2441,7 +2443,7 @@ class VideraCatch(ctk.CTk):
                 row=1, column=0, pady=(14, 26))
         else:
             if len(self._historial) > 6:               # con muchas, scroll; con pocas, a la medida
-                lista = ctk.CTkScrollableFrame(cont, fg_color="transparent", width=ancho, height=400,
+                lista = ScrollSuave(cont, fg_color="transparent", width=ancho, height=400,
                                                corner_radius=0, scrollbar_button_color=BORDER,
                                                scrollbar_button_hover_color=FAINT)
             else:
@@ -4056,17 +4058,34 @@ class VideraCatch(ctk.CTk):
         nombre = ruta_libre(self.carpeta, nombre, formato)
         destino = os.path.join(self.carpeta, nombre)
         ratio = None if audio or not self.editando else self._ratio()
-        encuadre = None
+        encuadre = None               # (rect, recorrido) para recortar la imagen
+        corte = None                  # (desde, duración) del tramo exacto, dentro de lo bajado
+        bajar = seccion               # lo que se le pide a yt-dlp (None = entero)
+        final = None                  # destino de la pasada de ffmpeg (corte y/o encuadre)
         mover_a = None
         if calidad == ytdlp.SOLO_AUDIO:
             # El audio se baja y convierte en la carpeta temporal: si no, yt-dlp toma un archivo
             # con el mismo nombre que ya esté en el destino (p. ej. «tema.m4a»), lo convierte y lo borra
             mover_a = f"{destino}.{formato}"
             destino = os.path.join(TEMP_DIR, f"descarga_{int(time.time() * 1000)}")
-        elif ratio and self.enc_rect:
-            # yt-dlp baja a la carpeta temporal y ffmpeg deja el recorte en el destino final
-            encuadre = (self.enc_rect, f"{destino}.{formato}", self._copia_recorrido())
-            destino = os.path.join(TEMP_DIR, f"descarga_{int(time.time() * 1000)}")
+        else:
+            if ratio and self.enc_rect:
+                encuadre = (self.enc_rect, self._copia_recorrido())
+            if seccion:
+                ini, fin = seccion
+                if self.duracion and fin - ini >= self.duracion * self.TRAMO_COMPLETO:
+                    # Casi todo el video: bajarlo entero es más rápido y más robusto (lo baja
+                    # yt-dlp en pedazos, con reintentos) y después se corta acá
+                    bajar, corte = None, (ini, fin - ini)
+                else:
+                    # El tramo tal cual (con 1 s de más al final, por las dudas) y el corte exacto
+                    # después: el archivo bajado marca `ini` como su segundo 0
+                    hasta = fin + 1.0 if not self.duracion else min(fin + 1.0, self.duracion)
+                    bajar, corte = (ini, hasta), (0.0, fin - ini)
+            if encuadre or corte:
+                # yt-dlp baja a la carpeta temporal y ffmpeg deja el resultado en el destino final
+                final = f"{destino}.{formato}"
+                destino = os.path.join(TEMP_DIR, f"descarga_{int(time.time() * 1000)}")
         self._trabajo = {
             "url": url,
             "plantilla": escapar_plantilla(destino) + ".%(ext)s",
@@ -4075,7 +4094,10 @@ class VideraCatch(ctk.CTk):
             "formato": formato,
             "opcion_audio": opcion_audio,
             "seccion": seccion,
+            "bajar": bajar,
+            "corte": corte,
             "encuadre": encuadre,
+            "final": final,
             "mover_a": mover_a,
         }
         self._fase_encuadre = False
@@ -4102,8 +4124,8 @@ class VideraCatch(ctk.CTk):
         cmd = self._cookies_para(
             ytdlp.cmd_descarga(self._origen(t["url"], self.intentos > 0), t["plantilla"],
                                t["calidad"], t["formato"], self.forzar_ipv4,
-                               t["seccion"], t.get("opcion_audio")), t["url"])
-        segmento = (t["seccion"][1] - t["seccion"][0]) if t["seccion"] else None
+                               t["bajar"], t.get("opcion_audio")), t["url"])
+        segmento = (t["bajar"][1] - t["bajar"][0]) if t["bajar"] else None
         self.ultimo_archivo = None
         self.ultimo_error = ""
         self.error_red = False
@@ -4125,11 +4147,14 @@ class VideraCatch(ctk.CTk):
             self.cola.put(("linea", linea.rstrip(), segmento))
         self.cola.put(("fin", proc.wait(), None))
 
-    def _lanzar_encuadre(self):
+    def _lanzar_corte(self):
+        """Segunda pasada, sobre el archivo ya bajado: corta el tramo exacto y/o recorta la imagen."""
         t = self._trabajo
-        rect, final, recorrido = t["encuadre"]
+        rect, recorrido = t["encuadre"] or (None, None)
+        final = t["final"]
         entrada = self.ultimo_archivo
-        total = (t["seccion"][1] - t["seccion"][0]) if t["seccion"] else (self.duracion or 0)
+        desde, dur = t["corte"] or (0.0, None)
+        total = dur or (self.duracion or 0)
         filtro = None
         if recorrido:
             # El encuadre se mueve cuadro a cuadro siguiendo el recorrido, a la calidad final
@@ -4138,14 +4163,16 @@ class VideraCatch(ctk.CTk):
                 fps = seguimiento.fps_de(FFMPEG, entrada)
                 t0 = t["seccion"][0] if t["seccion"] else 0.0
                 comandos = os.path.join(TEMP_DIR, f"recorrido_{int(time.time() * 1000)}.txt")
+                # Con -ss el cuadro 0 que ve el filtro ya es el del corte
                 medidas = seguimiento.escribir_comandos(comandos, recorrido, rect, t0, total + 2.0, fps,
-                                                        iw, ih, desfase)
+                                                        iw, ih, 0.0 if desde else desfase)
                 filtro = seguimiento.filtro_recorte_movil(comandos, *medidas)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
                 self._log(f"— No se pudo preparar el seguimiento ({e}): el encuadre queda fijo.")
-        cmd = ytdlp.cmd_encuadre(FFMPEG, entrada, final, rect, t["formato"], filtro)
+        cmd = ytdlp.cmd_corte(FFMPEG, entrada, final, t["formato"], desde, dur, rect, filtro)
         self._log("> " + subprocess.list2cmdline(cmd))
-        self._estado("Ajustando el encuadre…", TEXT)
+        self._texto_corte = "Ajustando el encuadre" if rect else "Cortando el tramo"
+        self._estado(self._texto_corte + "…", TEXT)
         self.progreso.configure(mode="indeterminate", progress_color=tema.SEL)
         self.progreso.start()
         _hilo(self._hilo_encuadre, cmd, entrada, final, total)
@@ -4208,7 +4235,7 @@ class VideraCatch(ctk.CTk):
                 pct = max(0.0, min(seg / segmento, 1.0))
                 self._modo_determinado()
                 self.progreso.set(pct)
-                self._estado(f"Recortando · {pct * 100:.0f}%", TEXT)
+                self._estado(f"Descargando el tramo · {pct * 100:.0f}%", TEXT)
                 return
         if "[Merger]" in linea or "[VideoConvertor]" in linea or "[VideoRemuxer]" in linea:
             self._estado("Uniendo audio y video…", TEXT)
@@ -4237,11 +4264,31 @@ class VideraCatch(ctk.CTk):
             self.after(3000 * self.intentos, self._reintentar)
             return
         self.reintentando = False
-        enc = self._trabajo.get("encuadre") if self._trabajo else None
-        if codigo == 0 and not self.cancelado and enc and not self._fase_encuadre:
+        if (codigo == 0 and not self.cancelado and not self._fase_encuadre and self._trabajo
+                and self._trabajo["calidad"] != ytdlp.SOLO_AUDIO
+                and self.ultimo_archivo and os.path.isfile(self.ultimo_archivo)):
+            durs = duraciones_pistas(self.ultimo_archivo)
+            if audio_cortado(durs):
+                # Se cortó la conexión del audio: el archivo quedaría mudo desde ahí. Se baja de nuevo
+                self._log(f"— El audio se bajó incompleto ({fmt_tiempo(durs['audio'])} de "
+                          f"{fmt_tiempo(durs['video'])}): se cortó la conexión.")
+                try:
+                    os.remove(self.ultimo_archivo)
+                except OSError:
+                    pass
+                if self.intentos < ytdlp.MAX_INTENTOS - 1:
+                    self.intentos += 1
+                    self._estado(f"El audio se bajó incompleto. Reintentando "
+                                 f"({self.intentos}/{ytdlp.MAX_INTENTOS - 1})…", TEXT)
+                    self.reintentando = True
+                    self.after(2000, self._reintentar)
+                    return
+                codigo, mensaje = 1, "El audio se bajó incompleto (se cortó la conexión). Probá de nuevo."
+        segunda = self._trabajo.get("final") if self._trabajo else None
+        if codigo == 0 and not self.cancelado and segunda and not self._fase_encuadre:
             if self.ultimo_archivo and os.path.isfile(self.ultimo_archivo):
                 self._fase_encuadre = True
-                self._lanzar_encuadre()
+                self._lanzar_corte()
                 return
             codigo, mensaje = 1, "No se encontró el archivo descargado."
         mover_a = self._trabajo.get("mover_a") if self._trabajo else None
@@ -4300,7 +4347,7 @@ class VideraCatch(ctk.CTk):
                 elif tipo == "enc_prog":
                     self._modo_determinado()
                     self.progreso.set(msg[1])
-                    self._estado(f"Ajustando el encuadre · {msg[1] * 100:.0f}%", TEXT)
+                    self._estado(f"{self._texto_corte} · {msg[1] * 100:.0f}%", TEXT)
                 elif tipo == "enc_ok":
                     self.ultimo_archivo = msg[1]
                 elif tipo == "fin":

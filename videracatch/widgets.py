@@ -1,6 +1,7 @@
 """Widgets propios: la pantalla del reproductor y la línea de tiempo del editor."""
 
 import math
+import sys
 import time
 import tkinter as tk
 
@@ -1266,3 +1267,90 @@ class Tooltip:
         if self._ventana:
             self._ventana.destroy()
             self._ventana = None
+
+
+# Momento del último movimiento de rueda en una ScrollSuave: mientras se desplaza, lo que se
+# resalta al pasar el mouse espera (si no, cada fila que pasa bajo el puntero se repinta entera)
+ultimo_scroll = 0.0
+
+
+def desplazando():
+    return time.perf_counter() - ultimo_scroll < 0.15
+
+
+def _repintar(widget):
+    """Windows: marca para repintar el widget y todo lo que tiene adentro. Al desplazar una lista, Windows
+    corre la imagen pero a veces no avisa que hay que redibujar la parte movida, y queda una franja
+    con las filas viejas."""
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        RDW_INVALIDATE, RDW_ALLCHILDREN = 0x0001, 0x0080
+        ctypes.windll.user32.RedrawWindow(widget.winfo_id(), None, None, RDW_INVALIDATE | RDW_ALLCHILDREN)
+    except (ImportError, AttributeError, OSError, tk.TclError):
+        pass
+
+class ScrollSuave(ctk.CTkScrollableFrame):
+    """CTkScrollableFrame que no deja las filas «arrastradas» al usar la rueda en Windows.
+
+    Cada fila es una ventana aparte dentro del lienzo: al desplazarlo, Windows corre la imagen
+    copiando lo que ya había en pantalla y cada fila se redibuja después. Con saltos grandes o
+    pasos que se pisan quedan restos de las filas viejas. Acá la rueda fija un destino y la vista
+    llega en pasos chicos, uno por cuadro, esperando que cada paso quede dibujado. La barra de
+    scroll (que CustomTkinter redibuja entera en cada movimiento) se actualiza pocas veces."""
+
+    _CUADRO_MS = 16
+    _PASO_MAX = 48                     # píxeles por cuadro, como mucho
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._pendiente = 0.0          # píxeles que faltan desplazar (+ abajo, - arriba)
+        self._prog = None
+        self._barra_args = None
+        self._barra_prog = None
+        if sys.platform.startswith("win"):
+            self._parent_canvas.configure(yscrollcommand=self._barra_set)
+
+    def _barra_set(self, *args):
+        self._barra_args = args
+        if self._barra_prog is None:
+            self._barra_prog = self.after(100, self._barra_aplicar)
+
+    def _barra_aplicar(self):
+        self._barra_prog = None
+        if self._barra_args and self.winfo_exists():
+            self._scrollbar.set(*self._barra_args)
+
+    def _mouse_wheel_all(self, event):
+        if not sys.platform.startswith("win") or self._shift_pressed:
+            return super()._mouse_wheel_all(event)
+        if not self._check_if_valid_scroll(event.widget) or self._parent_canvas.yview() == (0.0, 1.0):
+            return
+        global ultimo_scroll
+        ultimo_scroll = time.perf_counter()
+        self._pendiente += -event.delta / 6               # 20 px por clic de la rueda, como antes
+        if self._prog is None:
+            self._prog = self.after(0, self._paso)
+
+    def _paso(self):
+        self._prog = None
+        if not self.winfo_exists() or abs(self._pendiente) < 1:
+            self._pendiente = 0.0
+            return
+        paso = max(-self._PASO_MAX, min(self._PASO_MAX, self._pendiente))
+        self._pendiente -= paso
+        lienzo = self._parent_canvas
+        antes = lienzo.yview()
+        lienzo.yview("scroll", int(paso), "units")
+        if lienzo.yview() == antes:                        # llegó al borde
+            self._pendiente = 0.0
+            return
+        _repintar(lienzo)
+        try:
+            # update() (no update_idletasks): procesa los avisos de «redibujá esto» de Windows y
+            # dibuja; así la franja que quedó al descubierto está pintada antes del próximo paso
+            self.update()
+        except tk.TclError:
+            return
+        self._prog = self.after(1, self._paso)

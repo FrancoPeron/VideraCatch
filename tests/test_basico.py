@@ -60,8 +60,20 @@ class Comandos(unittest.TestCase):
         self.assertEqual(cmd[-1], "U")
         self.assertIn("--force-ipv4", cmd)
         self.assertIn("*1.50-10.00", cmd)
-        self.assertIn("--force-keyframes-at-cuts", cmd)
+        self.assertNotIn("--force-keyframes-at-cuts", cmd)       # el tramo se baja sin re-comprimir
         self.assertEqual(cmd[cmd.index("--remux-video") + 1], "mp4")
+        # El tramo es un archivo intermedio: siempre mp4 (guarda dónde empieza el corte)
+        cmd = ytdlp.cmd_descarga(["U"], "o", "720p", "webm", seccion=(1.5, 10))
+        self.assertEqual(cmd[cmd.index("--remux-video") + 1], "mp4")
+        self.assertIn("res,ext:webm:webm", cmd)                   # pero con video y audio para webm
+
+    def test_corte(self):
+        cmd = ytdlp.cmd_corte("ffmpeg", "a.mp4", "b.mkv", "mkv", desde=95.5, dur=30)
+        self.assertLess(cmd.index("-ss"), cmd.index("-i"))
+        self.assertEqual(cmd[cmd.index("-ss") + 1], "95.500")
+        self.assertEqual(cmd[cmd.index("-t") + 1], "30.000")
+        self.assertNotIn("-vf", cmd)
+        self.assertNotIn("-ss", ytdlp.cmd_corte("ffmpeg", "a.mp4", "b.mp4", "mp4", dur=30))
 
     def test_descarga_audio(self):
         cmd = ytdlp.cmd_descarga(ytdlp.fuente("U", "info.json"), "o", "Solo audio", "mp3")
@@ -75,10 +87,10 @@ class Comandos(unittest.TestCase):
         self.assertEqual(f, "crop=w=trunc(iw*0.500000/2)*2:h=trunc(ih*1.000000/2)*2"
                             ":x=trunc(iw*0.250000):y=trunc(ih*0.000000)")
         self.assertIn("iw*0.400000", ytdlp.filtro_encuadre((0.6, 0, 0.9, 1)))   # no se pasa del borde
-        cmd = ytdlp.cmd_encuadre("ffmpeg", "a.webm", "b.mp4", (0, 0, 1, 1), "mp4")
+        cmd = ytdlp.cmd_corte("ffmpeg", "a.webm", "b.mp4", "mp4", rect=(0, 0, 1, 1))
         self.assertIn("libx264", cmd)
         self.assertEqual(cmd[-1], "b.mp4")
-        self.assertIn("libvpx-vp9", ytdlp.cmd_encuadre("ffmpeg", "a", "b.webm", (0, 0, 1, 1), "webm"))
+        self.assertIn("libvpx-vp9", ytdlp.cmd_corte("ffmpeg", "a", "b.webm", "webm", rect=(0, 0, 1, 1)))
         self.assertAlmostEqual(ytdlp.leer_info({"width": 1920, "height": 1080})["aspecto"], 16 / 9)
 
     def test_calidades(self):
@@ -171,6 +183,46 @@ class Actualizar(unittest.TestCase):
         local = os.environ.get("LOCALAPPDATA", "")
         self.assertFalse(a.es_portable(os.path.join(local, "Programs", "VideraCatch")))
         self.assertTrue(a.es_portable(r"D:\Programas\VideraCatch"))
+
+
+class AudioCortado(unittest.TestCase):
+    """Un recorte cuyo audio se cortó a mitad de la descarga tiene que detectarse."""
+
+    def test_regla(self):
+        from videracatch.utils import audio_cortado, _segundos
+        self.assertTrue(audio_cortado({"video": 87.4, "audio": 27.0}))      # el caso real
+        self.assertFalse(audio_cortado({"video": 87.4, "audio": 87.4}))
+        self.assertFalse(audio_cortado({"video": 87.4, "audio": 86.9}))     # diferencias normales
+        self.assertFalse(audio_cortado({"video": 87.4}))                    # video sin sonido
+        self.assertFalse(audio_cortado({"audio": 30.0}))                    # solo audio
+        self.assertFalse(audio_cortado({}))
+        self.assertAlmostEqual(_segundos("00:01:27.400000000"), 87.4)       # etiqueta de mkv/webm
+        self.assertAlmostEqual(_segundos("87.4"), 87.4)
+        self.assertIsNone(_segundos("N/A"))
+
+    def test_archivo(self):
+        import subprocess
+        from videracatch.config import FFMPEG
+        from videracatch.utils import audio_cortado, duraciones_pistas
+        if not os.path.isfile(FFMPEG):
+            self.skipTest("hace falta ffmpeg")
+        with tempfile.TemporaryDirectory() as d:
+            for ext in ("mp4", "mkv"):
+                ruta = os.path.join(d, "corte." + ext)
+                subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=10",
+                                "-f", "lavfi", "-i", "sine=d=3", "-c:v", "libx264", "-c:a", "aac", ruta],
+                               check=True)
+                durs = duraciones_pistas(ruta)
+                self.assertAlmostEqual(durs["video"], 10, delta=0.2)
+                self.assertAlmostEqual(durs["audio"], 3, delta=0.2)
+                self.assertTrue(audio_cortado(durs), ext)
+
+    def test_reconexion_en_recortes(self):
+        cmd = ytdlp.cmd_descarga(["URL"], "x.%(ext)s", "720", "mp4", seccion=(10, 97))
+        self.assertIn("--downloader-args", cmd)
+        self.assertIn("-reconnect 1", cmd[cmd.index("--downloader-args") + 1])
+        self.assertNotIn("--downloader-args", ytdlp.cmd_descarga(["URL"], "x.%(ext)s", "720", "mp4"))
+
 
 if __name__ == "__main__":
     unittest.main()
